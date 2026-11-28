@@ -64,11 +64,10 @@ Vite writes the generated bundle to `apps/web/dist/`. It is ignored by Git and i
 For portable, double-clickable demos with fonts and assets embedded:
 
 ```sh
-pnpm build
 pnpm previews
 ```
 
-Open `previews/landing.html` or `previews/business.html`. These are generated review artifacts, ignored by Git; regenerate after changing the source.
+Open `previews/landing.html` or `previews/business.html`. This command builds a standalone preview in memory and embeds its script, styles, fonts and images. The production HTTP build loads preview JavaScript only for preview URLs. Both builds use the same workspace stylesheet order. The generated HTML is ignored by Git.
 
 ## Checks and limitations
 

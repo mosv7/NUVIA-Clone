@@ -1,7 +1,8 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { filterQuery } from '../feedback/service.mjs';
-import { aggregateResponses } from '../analytics/service.mjs';
+import { aggregateResponses, datasetVersionFields, metricFields } from '../analytics/service.mjs';
 import { queueClusterSummaries } from './summaries.mjs';
+import { evidencePrefix } from './evidence-text.mjs';
 export const VECTOR_PARAMETERS_BUDGET_BYTES = 120000;
 
 function pythonNumberSizeUpperBound(value) {
@@ -56,11 +57,13 @@ function orderedTexts(responses) {
     .filter((response) => response.text?.trim())
     .sort((a, b) => b.createdAt - a.createdAt || a._id.localeCompare(b._id));
 }
-export function buildClusteringSample(responses) {
+export function buildClusteringSample(responses, { useEmbeddings = true } = {}) {
   const texts = orderedTexts(responses),
-    available = texts.filter((response) =>
-      response.analysis?.embeddings?.vectors?.some((vector) => vector.id === response._id),
-    );
+    available = useEmbeddings
+      ? texts.filter((response) =>
+          response.analysis?.embeddings?.vectors?.some((vector) => vector.id === response._id),
+        )
+      : [];
   // Equal dimensions do not make embeddings from different encoders comparable.
   // Select the largest coherent space; insertion order breaks ties by newest row.
   const spaces = new Map();
@@ -81,7 +84,7 @@ export function buildClusteringSample(responses) {
     vectors = [];
   let remaining = 60000;
   const parameters = () => ({
-    vectors,
+    ...(useEmbeddings ? { vectors, vectorBudgetBytes: VECTOR_PARAMETERS_BUDGET_BYTES } : {}),
     sampleCount: evidence.length,
     totalResponses: responses.length,
     totalTextResponses: texts.length,
@@ -89,19 +92,19 @@ export function buildClusteringSample(responses) {
     truncatedText: selected.some(
       (response, index) => response.text.length > evidence[index].text.length,
     ),
-    vectorBudgetBytes: VECTOR_PARAMETERS_BUDGET_BYTES,
   });
   for (const response of cohort || texts) {
     if (selected.length >= 200 || remaining <= 0) break;
-    const vector = response.analysis?.embeddings?.vectors?.find(
-      (value) => value.id === response._id,
-    );
+    const vector = useEmbeddings
+      ? response.analysis?.embeddings?.vectors?.find((value) => value.id === response._id)
+      : null;
     if (vector && vectors.length && vector.values.length !== vectors[0].values.length) continue;
-    const text = response.text.slice(0, Math.min(10000, remaining));
+    const text = evidencePrefix(response.text, remaining);
+    if (!text) break;
     selected.push(response);
     evidence.push({ id: response._id, text });
     if (vector) vectors.push(vector);
-    if (parameterSizeUpperBound(parameters()) > VECTOR_PARAMETERS_BUDGET_BYTES) {
+    if (useEmbeddings && parameterSizeUpperBound(parameters()) > VECTOR_PARAMETERS_BUDGET_BYTES) {
       selected.pop();
       evidence.pop();
       if (vector) vectors.pop();
@@ -133,13 +136,12 @@ export function datasetKey(responses, interval, timezone) {
     )
     .digest('hex');
 }
-export function datasetReadiness(responses, metrics) {
-  const texts = responses.filter((r) => r.text?.trim()).length;
+export function datasetReadiness(textCount, metrics) {
   const reliablePeriods = metrics.trends.filter((t) =>
     t.aspectScores.some((a) => !a.lowSample),
   ).length;
   return {
-    clustering: { sufficient: texts >= 5, sampleCount: texts, minimumResponses: 5 },
+    clustering: { sufficient: textCount >= 5, sampleCount: textCount, minimumResponses: 5 },
     forecasting: {
       sufficient: reliablePeriods >= 30,
       sampleCount: reliablePeriods,
@@ -149,31 +151,33 @@ export function datasetReadiness(responses, metrics) {
   };
 }
 export async function queueDatasetJobs(access, filters, deps) {
-  const responses = await deps.models.Response.find(filterQuery(filters, access)).lean();
+  const responses = await deps.models.Response.aggregate([
+    { $match: filterQuery(filters, access) },
+    {
+      $project: {
+        ...metricFields,
+        ...datasetVersionFields,
+        text: 1,
+        'analysis.embeddings.vectors': 1,
+      },
+    },
+  ]);
   const metrics = aggregateResponses(
     responses,
     access.workspace.reportingTimezone,
     filters.interval,
   );
-  const readiness = datasetReadiness(responses, metrics),
+  const textCount = responses.reduce((count, row) => count + Number(Boolean(row.text?.trim())), 0);
+  const readiness = datasetReadiness(textCount, metrics),
     key = datasetKey(responses, filters.interval, access.workspace.reportingTimezone);
   const jobs = [];
   for (const capability of ['clustering', 'forecasting']) {
     if (!readiness[capability].sufficient) continue;
     const id = randomUUID();
-    const selected = [],
-      evidence = [];
-    let remaining = 60000;
-    for (const response of responses
-      .filter((r) => r.text)
-      .sort((a, b) => b.createdAt - a.createdAt)) {
-      if (selected.length >= 200 || remaining <= 0) break;
-      const text = response.text.slice(0, Math.min(10000, remaining));
-      remaining -= text.length;
-      selected.push(response);
-      evidence.push({ id: response._id, text });
-    }
     const clusterSample = capability === 'clustering' ? buildClusteringSample(responses) : null;
+    const textClusteringSample = clusterSample
+      ? buildClusteringSample(responses, { useEmbeddings: false })
+      : null;
     const observations = metrics.trends
       .filter((t) => t.aspectScores.some((a) => !a.lowSample))
       .map((t) => ({
@@ -209,11 +213,10 @@ export async function queueDatasetJobs(access, filters, deps) {
           input: {
             taskId: id,
             locale: access.workspace.locale,
-            evidence: clusterSample ? clusterSample.evidence : evidence,
-            parameters:
-              capability === 'clustering'
-                ? clusterSample.parameters
-                : {
+            ...(clusterSample
+              ? { ...clusterSample, textClusteringSample }
+              : {
+                  parameters: {
                     observations,
                     futureDates,
                     sampleCount: observations.length,
@@ -222,16 +225,35 @@ export async function queueDatasetJobs(access, filters, deps) {
                     scoringVersion: 'sentence-aspect-mean-v1',
                     reportingTimezone: access.workspace.reportingTimezone,
                   },
+                }),
           },
         },
       },
       { upsert: true },
     );
-    const saved = await deps.models.AnalysisJob.findOne({
+    let saved = await deps.models.AnalysisJob.findOne({
       workspaceId: access.workspace._id,
       capability,
       datasetKey: key,
     }).lean();
+    // Requeueing an unfinished legacy job can supply its exact authorized text cohort.
+    if (
+      textClusteringSample &&
+      saved.input &&
+      !saved.input.textClusteringSample &&
+      ['queued', 'waiting_for_model', 'failed'].includes(saved.status)
+    ) {
+      saved =
+        (await deps.models.AnalysisJob.findOneAndUpdate(
+          {
+            _id: saved._id,
+            status: saved.status,
+            'input.textClusteringSample': { $exists: false },
+          },
+          { $set: { 'input.textClusteringSample': textClusteringSample } },
+          { returnDocument: 'after' },
+        ).lean()) || saved;
+    }
     jobs.push(saved);
     if (saved.capability === 'clustering' && saved.status === 'succeeded')
       await queueClusterSummaries(saved, deps);

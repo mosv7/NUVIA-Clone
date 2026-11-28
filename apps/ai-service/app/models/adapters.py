@@ -151,7 +151,7 @@ def load_transformers(manifest, package):
         local_files_only=True,
         trust_remote_code=False,
         use_safetensors=True,
-        torch_dtype=getattr(torch, dtype_name),
+        dtype=getattr(torch, dtype_name),
     ).to(manifest.device)
     model.eval()
     return tokenizer, model

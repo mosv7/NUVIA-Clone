@@ -134,6 +134,7 @@ export async function runAccountSettingsScenario({ browser, origin, deps, output
     const recoveryPanel = page.getByRole('status', { name: 'Recovery codes' });
     await recoveryPanel.waitFor();
     assert.equal(await recoveryPanel.locator('code').count(), 10);
+    const recoveryCode = await recoveryPanel.locator('code').first().textContent();
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download recovery codes', exact: true }).click();
     const download = await downloadPromise;
@@ -149,7 +150,7 @@ export async function runAccountSettingsScenario({ browser, origin, deps, output
     await page.getByRole('heading', { name: 'Account security', exact: true }).waitFor();
     await page.goto(origin + '/#/settings-two-factor');
     await page.getByLabel(/Current password/).fill(password);
-    await page.getByLabel('Authenticator code', { exact: true }).fill(totp(secret));
+    await page.getByLabel('Authenticator code', { exact: true }).fill(recoveryCode);
     await page.getByRole('button', { name: 'Disable two-factor', exact: true }).click();
     await page.getByRole('button', { name: 'Generate setup key', exact: true }).waitFor();
     assert.equal((await deps.models.User.findOne({ email }).lean()).twoFactorEnabled, false);

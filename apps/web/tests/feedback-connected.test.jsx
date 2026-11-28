@@ -1,3 +1,4 @@
+import { settleRouteImports } from './route-imports.js';
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { it, expect, vi } from 'vitest';
@@ -21,6 +22,7 @@ it.each(['feedbacks', 'feedbacks-empty'])(
     vi.spyOn(productApi, 'get').mockResolvedValue({ responses: [], total: 0 });
     history.replaceState(null, '', '/#/' + route);
     render(<App />);
+    await settleRouteImports();
     expect(
       await screen.findByRole('heading', { name: 'Your first response starts here' }),
     ).toBeVisible();
@@ -59,6 +61,7 @@ it.each([
     localStorage.setItem('nuvia-language', language);
     history.replaceState(null, '', '/preview/?state=empty#/overview');
     render(<App />);
+    await settleRouteImports();
     expect(await screen.findByText(copy)).toBeVisible();
   },
 );

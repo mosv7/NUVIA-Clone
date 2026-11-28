@@ -512,6 +512,52 @@ test('membership scope reduction immediately hides mixed-branch reports, jobs an
   }
 });
 
+test('team invitations follow the latest grant and a new invitation can restore membership', async () => {
+  const deps = await createTestDatabase();
+  try {
+    const owner = await account(deps, 'grants-owner@example.test');
+    const email = 'grants-member@example.test';
+    const member = await account(deps, email, false);
+    const issue = async () =>
+      (
+        await owner.mutate(
+          'post',
+          '/team/invitations',
+          {
+            role: 'manager',
+            email,
+            branchIds: [owner.workspace.primaryBranchId],
+          },
+          201,
+        )
+      ).body.invitation;
+    const accept = (invitation, status = 200) =>
+      member.mutate(
+        'post',
+        '/team/accept',
+        {
+          token: new URL(invitation.acceptUrl).hash.split('token=')[1],
+        },
+        status,
+      );
+    const simultaneous = await Promise.all([issue(), issue()]);
+    const pending = (await owner.get('/team')).body.invitations;
+    assert.equal(pending.length, 1);
+    await accept(simultaneous.find((invitation) => invitation.id === pending[0].id));
+    const id = (await owner.get('/team')).body.members.find((m) => m.userId === member.id).id;
+    const beforeEdit = await issue();
+    await owner.mutate('patch', `/team/members/${id}`, { role: 'viewer' });
+    await accept(beforeEdit, 400);
+    const beforeRevocation = await issue();
+    await owner.mutate('delete', `/team/members/${id}`, {}, 204);
+    await accept(beforeRevocation, 400);
+    await accept(await issue());
+    assert.equal((await owner.get('/team')).body.members.find((m) => m.id === id).role, 'manager');
+  } finally {
+    await deps.cleanup();
+  }
+});
+
 test('public business pages publish only enabled branch revisions and expose no private account data', async () => {
   const deps = await createTestDatabase();
   try {

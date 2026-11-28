@@ -103,10 +103,13 @@ counting/input behavior; no hidden chunks or partial batch embedding are created
 tasks retain their existing complete raw input/evidence limits.
 
 Clustering and forecasting use the same `generateContent` path. Clustering groups the
-authorized evidence texts semantically; the numeric embedding `vectors` parameter is
-deliberately not sent to the provider (it is not readable model context), while the strict
-partition validator still requires every supplied evidence ID exactly once across cluster
-members and noise. Forecasting must project exactly the supplied observations onto exactly
+authorized evidence texts semantically using a sample independent of available embeddings.
+Node takes up to 200 of the newest authorized textual responses and 60,000 characters, and
+records the evaluated sample on success. Requeue unfinished legacy clustering jobs to add
+this sample to their saved cohort. Local clustering retains its compatible vector cohort and
+byte budget. The prompt contains text evidence, and the partition validator requires every supplied
+evidence ID exactly once across cluster members and noise. Forecasting sends only aggregate
+series inputs and must project exactly the supplied observations onto exactly
 the supplied futureDates, in order, with values and interval bounds inside the observed
 0–10 metric range; drifted dates, invented points or out-of-range values fail as
 `invalid_model_output`. These are contract checks only: semantic grouping quality and

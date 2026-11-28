@@ -55,7 +55,10 @@ export const scopedJobs = (access) =>
     ? {
         $or: [
           { branchId: { $in: access.branchIds } },
-          { branchIds: { $exists: true, $not: { $elemMatch: { $nin: access.branchIds } } } },
+          {
+            'branchIds.0': { $exists: true },
+            branchIds: { $not: { $elemMatch: { $nin: access.branchIds } } },
+          },
         ],
       }
     : {};

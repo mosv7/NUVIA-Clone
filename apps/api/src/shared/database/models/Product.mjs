@@ -5,6 +5,7 @@ const mixed = Schema.Types.Mixed;
 export const surveySchema = defineSchema('surveys', {
   workspaceId: reference('Workspace'),
   title: text,
+  searchTitle: String,
   description: { type: String, default: '' },
   locale: { type: String, enum: ['ar', 'en'], required: true },
   anonymous: { type: Boolean, default: true },
@@ -23,6 +24,7 @@ export const surveySchema = defineSchema('surveys', {
   updatedAt: date,
 });
 surveySchema.index({ workspaceId: 1, createdAt: -1 });
+surveySchema.index({ workspaceId: 1, updatedAt: -1, _id: 1 });
 export const surveyRevisionSchema = defineSchema('survey_revisions', {
   workspaceId: reference('Workspace'),
   surveyId: reference('Survey'),
@@ -93,6 +95,7 @@ export const responseSchema = defineSchema('responses', {
 });
 responseSchema.index({ linkId: 1, idempotencyKey: 1 }, { unique: true });
 responseSchema.index({ workspaceId: 1, branchId: 1, createdAt: -1 });
+responseSchema.index({ workspaceId: 1, surveyId: 1, branchId: 1, sourceChannel: 1 });
 export const analysisJobSchema = defineSchema('analysis_jobs', {
   workspaceId: reference('Workspace'),
   branchId: reference('Branch', false),
@@ -133,6 +136,7 @@ analysisJobSchema.index(
   { unique: true, partialFilterExpression: { datasetKey: { $type: 'string' } } },
 );
 export const membershipSchema = defineSchema('memberships', {
+  grantVersion: Number,
   workspaceId: reference('Workspace'),
   userId: reference('User'),
   role: { type: String, enum: ['manager', 'viewer'], required: true },
@@ -144,6 +148,7 @@ export const membershipSchema = defineSchema('memberships', {
 membershipSchema.index({ workspaceId: 1, userId: 1 }, { unique: true });
 membershipSchema.index({ userId: 1, revokedAt: 1 });
 export const invitationSchema = defineSchema('team_invitations', {
+  membershipVersion: Number,
   workspaceId: reference('Workspace'),
   email: text,
   role: { type: String, enum: ['manager', 'viewer'], required: true },

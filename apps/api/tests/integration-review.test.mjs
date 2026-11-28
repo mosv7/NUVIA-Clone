@@ -9,6 +9,8 @@ import { hashPassword } from '../src/modules/auth/passwords.mjs';
 import { digest } from '../src/modules/auth/sessions.mjs';
 import { decryptPayload } from '../src/modules/mail/crypto.mjs';
 import { runPendingAnalysis } from '../src/modules/analysis/service.mjs';
+import { evidenceSnapshot } from '../src/modules/reports/service.mjs';
+import { analytics } from '../src/modules/analytics/service.mjs';
 
 async function ownerAccount(deps, address = 'review-owner@example.test') {
   const http = createHttp(deps),
@@ -396,6 +398,9 @@ test('cluster summaries wait for a generative model, then persist grounded outpu
     let topic = (await owner.get('/analytics')).body.topics[0];
     assert.equal(topic.summaryStatus, 'queued');
     assert.equal(topic.summary, null);
+    assert.match(topic.evidence[0].text, /^Slow service on visit /);
+    assert.equal(topic.summaryCoverage.evidenceCount, 5);
+    assert.equal(topic.emerging, true);
     await runPendingAnalysis(deps);
     topic = (await owner.get('/analytics')).body.topics[0];
     assert.equal(topic.summaryStatus, 'waiting_for_model');
@@ -436,8 +441,16 @@ test('cluster summaries wait for a generative model, then persist grounded outpu
   }
 });
 
-test('analysis pump prioritizes a newer queued builtin before a backlog of old missing-model jobs', async () => {
+test('analysis pump leaves jobs untouched while the internal service is unconfigured', async () => {
+  assert.deepEqual(await runPendingAnalysis({ config: { aiServiceKey: '' } }), { processed: 0 });
+});
+
+test('analysis pump prioritizes a newer queued builtin before a backlog of old missing-model jobs', async (t) => {
   const deps = await createTestDatabase();
+  deps.config.aiServiceKey = 'synthetic-key';
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: { code: 'model_unavailable' } }, { status: 503 }),
+  );
   try {
     const owner = await ownerAccount(deps),
       old = new Date(deps.now().getTime() - 60000);
@@ -477,6 +490,70 @@ test('analysis pump prioritizes a newer queued builtin before a backlog of old m
         attempts: 1,
       }),
       1,
+    );
+  } finally {
+    await deps.cleanup();
+  }
+});
+
+test('report and assistant evidence preserve cohort totals, ordering and sampling limits', async () => {
+  const deps = await createTestDatabase();
+  try {
+    const workspaceId = randomUUID(),
+      branchId = randomUUID(),
+      ratingId = randomUUID();
+    const access = {
+      workspace: { _id: workspaceId, reportingTimezone: 'UTC' },
+      branchIds: [branchId],
+    };
+    const rows = Array.from({ length: 205 }, (_, index) => ({
+      _id: randomUUID(),
+      idempotencyKey: randomUUID(),
+      workspaceId,
+      branchId,
+      createdAt: new Date(Date.UTC(2025, 0, 1) + index),
+      text: index === 0 ? '' : index === 204 ? 'A'.repeat(9999) + '🙂' : 'Visit ' + index,
+      questions: [{ id: ratingId, type: 'rating', ratingMax: 10, label: 'private question' }],
+      answers: [
+        { questionId: ratingId, value: 9 },
+        { questionId: 'comment', value: 'private answer' },
+      ],
+      segments: {},
+      analysisStatus: 'succeeded',
+      analysis: { sentiment: { label: 'positive' }, embeddings: { vectors: [] } },
+    }));
+    rows[1].text = '\ufeff\u00a0';
+    rows[2].text = '\u0085';
+    await deps.models.Response.collection.insertMany([
+      ...rows,
+      { ...rows[1], _id: randomUUID(), idempotencyKey: randomUUID(), branchId: randomUUID() },
+    ]);
+    const report = await evidenceSnapshot({}, access, deps);
+    const assistant = await evidenceSnapshot({}, access, deps, { includeMetrics: false });
+    assert.deepEqual(report.snapshot, {
+      totalMatched: 205,
+      totalTextResponses: 204,
+      evidenceCount: 200,
+      truncated: true,
+      maxItems: 200,
+      maxCharacters: 60000,
+    });
+    assert.deepEqual(assistant.snapshot, report.snapshot);
+    assert.deepEqual(assistant.evidence, report.evidence);
+    assert.deepEqual(assistant.responses, []);
+    assert.equal(report.evidence[0].id, rows[204]._id);
+    assert.equal(report.evidence[0].text, 'A'.repeat(9999));
+    assert.equal(report.evidence.at(-1).id, rows[5]._id);
+    assert.deepEqual(report.responses[0].answers, [{ questionId: ratingId, value: 9 }]);
+    assert.deepEqual(report.responses[0].analysis, { sentiment: { label: 'positive' } });
+    assert.equal(report.responses[0].text, undefined);
+    const metrics = await analytics({ interval: 'day' }, access, deps);
+    assert.equal(metrics.totalResponses, rows.length);
+    assert.equal(metrics.ratingAnswerCount, rows.length);
+    assert.equal(metrics.averageRating, 4.5);
+    assert.equal(
+      metrics.capabilityStates.clustering.sampleCount,
+      rows.filter((row) => row.text.trim()).length,
     );
   } finally {
     await deps.cleanup();

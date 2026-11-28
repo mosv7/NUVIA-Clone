@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { evidencePrefix } from '../analysis/evidence-text.mjs';
 import { ApiError } from '../../middleware/errors.mjs';
 import { filterQuery } from '../feedback/service.mjs';
-import { aggregateResponses } from '../analytics/service.mjs';
+import { aggregateResponses, metricFields } from '../analytics/service.mjs';
 import { executeTask } from '../../integrations/ai-service/client.mjs';
 import { transaction } from '../../shared/database/connection.mjs';
 
@@ -17,49 +18,82 @@ export const reportView = (r) => ({
   createdAt: r.createdAt,
   updatedAt: r.updatedAt,
 });
-export function reportAllowed(report, access) {
-  return !access.branchIds || report.branchIds.every((id) => access.branchIds.includes(id));
+export function scopedReports(access, branchId) {
+  return {
+    workspaceId: access.workspace._id,
+    ...(access.branchIds || branchId
+      ? {
+          branchIds: {
+            ...(access.branchIds
+              ? { $type: 'array', $ne: [], $not: { $elemMatch: { $nin: access.branchIds } } }
+              : {}),
+            ...(branchId ? { $all: [branchId] } : {}),
+          },
+        }
+      : {}),
+  };
 }
 export async function findReport(id, access, deps) {
   const report = await deps.models.Report.findOne({
     _id: id,
-    workspaceId: access.workspace._id,
+    ...scopedReports(access),
   }).lean();
-  if (!report || !reportAllowed(report, access)) throw new ApiError(404, 'NOT_FOUND');
+  if (!report) throw new ApiError(404, 'NOT_FOUND');
   return report;
 }
-export async function evidenceSnapshot(filters, access, deps) {
-  const responses = await deps.models.Response.find(filterQuery(filters, access))
-    .sort({ createdAt: -1, _id: 1 })
-    .lean();
-  const textResponses = responses.filter((r) => r.text),
-    evidence = [];
-  let remaining = 60000,
-    shortened = false;
-  for (const response of textResponses) {
-    if (evidence.length >= 200 || remaining <= 0) break;
-    const text = response.text.slice(0, Math.min(10000, remaining));
-    shortened ||= text.length < response.text.length;
-    remaining -= text.length;
-    evidence.push({
-      id: response._id,
-      text,
-      branchId: response.branchId,
-      createdAt: response.createdAt,
-    });
-  }
-  return {
-    responses,
-    evidence,
-    snapshot: {
-      totalMatched: responses.length,
-      totalTextResponses: textResponses.length,
-      evidenceCount: evidence.length,
-      truncated: shortened || evidence.length < textResponses.length,
-      maxItems: 200,
-      maxCharacters: 60000,
-    },
-  };
+export async function evidenceSnapshot(filters, access, deps, { includeMetrics = true } = {}) {
+  const query = filterQuery(filters, access);
+  const textQuery = { $and: [query, { text: { $type: 'string', $ne: '' } }] };
+  return transaction(deps, async (session) => {
+    const Response = deps.models.Response;
+    // Exact cohort metrics only need rating answers, segment values and scientific labels.
+    const responses = includeMetrics
+      ? await Response.aggregate([
+          { $match: query },
+          { $sort: { createdAt: -1, _id: 1 } },
+          { $project: metricFields },
+        ]).session(session)
+      : [];
+    const totalMatched = includeMetrics
+      ? responses.length
+      : await Response.countDocuments(query).session(session);
+    const totalTextResponses = await Response.countDocuments(textQuery).session(session);
+    const candidates = await Response.aggregate([
+      { $match: textQuery },
+      { $sort: { createdAt: -1, _id: 1 } },
+      { $limit: 200 },
+      // One extra code point preserves truncation detection after the JS UTF-16 slice.
+      { $project: { branchId: 1, createdAt: 1, text: { $substrCP: ['$text', 0, 10001] } } },
+    ]).session(session);
+    const evidence = [];
+    let remaining = 60000,
+      shortened = false;
+    for (const response of candidates) {
+      if (!remaining) break;
+      const text = evidencePrefix(response.text, remaining);
+      if (!text) break;
+      shortened ||= text.length < response.text.length;
+      remaining -= text.length;
+      evidence.push({
+        id: response._id,
+        text,
+        branchId: response.branchId,
+        createdAt: response.createdAt,
+      });
+    }
+    return {
+      responses,
+      evidence,
+      snapshot: {
+        totalMatched,
+        totalTextResponses,
+        evidenceCount: evidence.length,
+        truncated: shortened || evidence.length < totalTextResponses,
+        maxItems: 200,
+        maxCharacters: 60000,
+      },
+    };
+  });
 }
 export async function createReport(input, access, deps) {
   const { responses, evidence, snapshot } = await evidenceSnapshot(input.filters, access, deps);
@@ -70,7 +104,11 @@ export async function createReport(input, access, deps) {
     createdBy: input.userId,
     locale: input.locale,
     filters: input.filters,
-    branchIds: [...new Set(responses.map((r) => r.branchId))],
+    branchIds: responses.length
+      ? [...new Set(responses.map((r) => r.branchId))]
+      : input.filters.branchId
+        ? [input.filters.branchId]
+        : access.branchIds || [],
     evidence,
     snapshot,
     metrics: aggregateResponses(
@@ -123,7 +161,9 @@ export async function createReport(input, access, deps) {
   return reportView(await findReport(report._id, access, deps));
 }
 export async function assistant(input, access, deps) {
-  const { evidence, snapshot } = await evidenceSnapshot(input.filters, access, deps);
+  const { evidence, snapshot } = await evidenceSnapshot(input.filters, access, deps, {
+    includeMetrics: false,
+  });
   if (!evidence.length) return { answer: null, status: 'insufficient_evidence', evidence: [] };
   // Literal local retrieval restricts generation to a bounded authorized snapshot, never another tenant.
   const terms = input.message

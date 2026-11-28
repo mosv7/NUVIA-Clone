@@ -58,6 +58,22 @@ export async function invite(input, access, deps) {
   if (input.email === owner.email) throw new ApiError(409, 'OWNER_ALREADY_MEMBER');
   const token = randomBytes(32).toString('hex');
   const record = await transaction(deps, async (session) => {
+    // Serialize replacement even when there is no previous invitation to lock.
+    await deps.models.Workspace.updateOne(
+      { _id: access.workspace._id },
+      { $inc: { invitationSequence: 1 } },
+      { session },
+    );
+    const recipient = await deps.models.User.findOne({ email: input.email }, '_id', {
+      session,
+    }).lean();
+    const membership =
+      recipient &&
+      (await deps.models.Membership.findOne(
+        { workspaceId: access.workspace._id, userId: recipient._id },
+        'grantVersion',
+        { session },
+      ).lean());
     await deps.models.Invitation.updateMany(
       { workspaceId: access.workspace._id, email: input.email, acceptedAt: null, revokedAt: null },
       { $set: { revokedAt: deps.now() } },
@@ -68,6 +84,7 @@ export async function invite(input, access, deps) {
         _id: randomUUID(),
         workspaceId: access.workspace._id,
         ...input,
+        membershipVersion: membership ? membership.grantVersion || 0 : null,
         tokenDigest: digest(token),
         createdAt: deps.now(),
         expiresAt: new Date(deps.now().getTime() + 7 * 86400000),
@@ -123,6 +140,17 @@ export async function acceptInvitation(token, user, deps, { invitationDigest, se
       { returnDocument: 'after', session },
     ).lean();
     if (!invitation) throw new ApiError(400, 'INVALID_TOKEN');
+    const membership = await deps.models.Membership.findOne(
+      { workspaceId: invitation.workspaceId, userId: user.id },
+      'grantVersion updatedAt',
+      { session },
+    ).lean();
+    const currentVersion = membership ? membership.grantVersion || 0 : null;
+    const stale =
+      invitation.membershipVersion === undefined
+        ? membership && membership.updatedAt >= invitation.createdAt
+        : invitation.membershipVersion !== currentVersion;
+    if (stale) throw new ApiError(400, 'INVALID_TOKEN');
     await deps.models.Membership.updateOne(
       { workspaceId: invitation.workspaceId, userId: user.id },
       {
@@ -133,6 +161,7 @@ export async function acceptInvitation(token, user, deps, { invitationDigest, se
           updatedAt: deps.now(),
         },
         $setOnInsert: { _id: randomUUID(), createdAt: deps.now() },
+        $inc: { grantVersion: 1 },
       },
       { upsert: true, session },
     );
@@ -150,7 +179,7 @@ export async function updateMember(id, input, access, deps) {
   if (input.branchIds) await assertBranches(access, input.branchIds, deps);
   const member = await deps.models.Membership.findOneAndUpdate(
     { _id: id, workspaceId: access.workspace._id, revokedAt: null },
-    { $set: { ...input, updatedAt: deps.now() } },
+    { $set: { ...input, updatedAt: deps.now() }, $inc: { grantVersion: 1 } },
     { returnDocument: 'after' },
   ).lean();
   if (!member) throw new ApiError(404, 'NOT_FOUND');
@@ -159,9 +188,14 @@ export async function updateMember(id, input, access, deps) {
 export async function revoke(kind, id, access, deps) {
   requireWrite(access, true);
   const model = kind === 'member' ? deps.models.Membership : deps.models.Invitation;
+  const now = deps.now();
+  const update =
+    kind === 'member'
+      ? { $set: { revokedAt: now, updatedAt: now }, $inc: { grantVersion: 1 } }
+      : { $set: { revokedAt: now } };
   const result = await model.updateOne(
     { _id: id, workspaceId: access.workspace._id, revokedAt: null },
-    { $set: { revokedAt: deps.now() } },
+    update,
   );
   if (!result.matchedCount) throw new ApiError(404, 'NOT_FOUND');
 }

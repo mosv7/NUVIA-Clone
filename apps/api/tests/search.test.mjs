@@ -153,12 +153,109 @@ test('workspace search returns saved UUIDs while isolating owners, assigned bran
       false,
     );
     await manager.get('/search?q=Needle&branchId=' + hidden.id, 404);
+    // Older records may lack a normalized search title. Only authorized matching
+    // surveys count toward four results, including branch-scoped manager drafts.
+    const draft = await deps.models.Survey.findById(ownerDraft.id).lean();
+    const assignedBranch = owner.workspace.primaryBranchId;
+    const legacyIds = Array.from({ length: 5 }, () => randomUUID());
+    const legacyDrafts = legacyIds.map((_id, i) => ({
+      ...draft,
+      _id,
+      searchTitle: undefined,
+      title: 'ＦＡＱ.* ' + i,
+      updatedAt: new Date(draft.updatedAt.getTime() + i * 1000),
+      draftBranchIds: [assignedBranch],
+    }));
+    await deps.models.Survey.insertMany(legacyDrafts);
+    const renamed = (
+      await owner.mutate('patch', '/surveys/' + ownerDraft.id, { title: 'ＦＡＱ.* new' })
+    ).body.survey;
+    const literalPath = '/search?q=' + encodeURIComponent('faq.*');
+    assert.deepEqual(
+      (await owner.get(literalPath + '%20new')).body.results.map((item) => item.id),
+      [renamed.id],
+    );
+    assert.deepEqual(
+      (await manager.get(literalPath)).body.results.map((item) => item.id),
+      legacyIds.slice(1).reverse(),
+    );
+    assert.deepEqual(
+      (await manager.get(literalPath + '&branchId=' + assignedBranch)).body.results,
+      [],
+    );
+    await owner.mutate('post', '/surveys/' + visible.survey.id + '/publish', {
+      branchIds: [hidden.id],
+    });
+    assert.ok(
+      !(await manager.get('/search?q=Needle')).body.results.some(
+        (item) => item.id === visible.survey.id,
+      ),
+    );
+    await deps.models.Membership.updateOne({ _id: member._id }, { $set: { role: 'viewer' } });
+    assert.deepEqual((await manager.get(literalPath)).body.results, []);
     await deps.models.Membership.updateOne({ _id: member._id }, { $set: { branchIds: [] } });
     assert.deepEqual((await manager.get('/search?q=Needle')).body.results, []);
     assert.deepEqual((await owner.get('/search?q=')).body.results, []);
-    assert.deepEqual((await owner.get('/search?q=' + encodeURIComponent('.*'))).body.results, []);
+    assert.deepEqual((await owner.get('/search?q=' + encodeURIComponent('^.*$'))).body.results, []);
     await owner.get('/search?q=' + 'a'.repeat(201), 422);
+    await owner.get('/search?q=invalid%00query', 422);
     await createHttp(deps).get('/search?q=Needle', 401);
+  } finally {
+    await deps.cleanup();
+  }
+});
+
+test('empty report scopes and list limits honor the current branch assignment', async () => {
+  const deps = await createTestDatabase();
+  try {
+    const owner = await account(deps, 'report-owner@example.test');
+    const assigned = owner.workspace.primaryBranchId;
+    const hidden = (
+      await owner.mutate(
+        'post',
+        `/workspaces/${owner.workspace.id}/branches`,
+        { name: 'Other' },
+        201,
+      )
+    ).body.id;
+    const manager = await account(deps, 'report-manager@example.test', false);
+    await deps.models.Membership.insertOne({
+      _id: randomUUID(),
+      workspaceId: owner.workspace.id,
+      userId: manager.id,
+      role: 'manager',
+      branchIds: [assigned],
+      createdAt: deps.now(),
+      updatedAt: deps.now(),
+    });
+    const own = await seedReport(manager, deps, null, 'Assigned empty report');
+    const other = await seedReport(owner, deps, hidden, 'Private empty report');
+    const legacy = await seedReport(owner, deps, null, 'Legacy empty report');
+    await deps.models.Report.updateOne(
+      { _id: legacy.id },
+      { $set: { filters: { branchId: hidden }, branchIds: [] } },
+    );
+    await owner.get('/reports/' + legacy.id);
+    for (const id of [other.id, legacy.id]) {
+      await manager.get('/reports/' + id, 404);
+      await manager.get('/reports/' + id + '/export', 404);
+    }
+    const sample = await deps.models.Report.findById(other.id).lean();
+    await deps.models.Report.insertMany(
+      Array.from({ length: 101 }, () => ({
+        ...sample,
+        _id: randomUUID(),
+        createdAt: new Date(own.createdAt).getTime() + 1000,
+      })),
+    );
+    assert.deepEqual(
+      (await manager.get('/reports')).body.reports.map((report) => report.id),
+      [own.id],
+    );
+    assert.deepEqual(
+      (await manager.get('/search?q=empty')).body.results.map((item) => item.id),
+      [own.id],
+    );
   } finally {
     await deps.cleanup();
   }

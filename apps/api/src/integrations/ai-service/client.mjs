@@ -1,6 +1,18 @@
 import { z } from '../../shared/validation.mjs';
 import { questionSchema } from '../../modules/surveys/validation.mjs';
 
+// Allow the Python worker's 2 MB result plus its transport envelope.
+async function readServiceJson(response) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > 4 * 1024 * 1024) throw new Error('invalid_model_output');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
+}
+
 export const CAPABILITIES = [
   'normalization',
   'language',
@@ -13,7 +25,7 @@ export const CAPABILITIES = [
   'assistant',
   'survey_generation',
 ];
-export async function capabilities(deps) {
+export async function capabilities(deps, { timeoutMs = deps.config.aiTimeoutMs } = {}) {
   if (!deps.config.aiServiceKey)
     return {
       schemaVersion: 1,
@@ -27,10 +39,11 @@ export async function capabilities(deps) {
   try {
     const response = await fetch(`${deps.config.aiServiceUrl}/api/v1/capabilities`, {
       headers: { 'X-AI-Service-Key': deps.config.aiServiceKey },
-      signal: AbortSignal.timeout(deps.config.aiTimeoutMs),
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: 'error',
     });
     if (!response.ok) throw new Error('Unavailable');
-    const value = await response.json();
+    const value = await readServiceJson(response);
     const parsed = z
       .object({
         schemaVersion: z.literal(1),
@@ -311,8 +324,9 @@ export async function executeTask(capability, input, deps) {
       headers: { 'Content-Type': 'application/json', 'X-AI-Service-Key': deps.config.aiServiceKey },
       body: JSON.stringify({ schemaVersion: 1, ...input }),
       signal: AbortSignal.timeout(deps.config.aiTimeoutMs),
+      redirect: 'error',
     });
-    const body = await response.json();
+    const body = await readServiceJson(response);
     if (response.status === 503 && body.error?.code === 'model_unavailable')
       return { status: 'unavailable', error: 'model_unavailable' };
     if (

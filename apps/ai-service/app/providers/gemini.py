@@ -315,6 +315,13 @@ def run_task(config, request):
             payload["parameters"] = {
                 name: value for name, value in payload["parameters"].items() if name != "vectors"
             }
+        if config.capability == "forecasting":
+            # Existing jobs may carry response evidence. The forecast uses aggregate inputs only.
+            payload = {
+                "schemaVersion": request.schemaVersion,
+                "locale": request.locale,
+                "parameters": request.parameters,
+            }
         if config.capability == "aspects":
             payload["taxonomy"] = config.taxonomy.model_dump()
         response = post_json(

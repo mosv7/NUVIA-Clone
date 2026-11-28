@@ -1,5 +1,5 @@
 import { createRecoveryCodes, verifySecondFactor, secondFactorPattern } from './recovery.mjs';
-import { emitUserNotification } from '../notifications/service.mjs';
+import { emitUserNotification, notificationWorkspaceScope } from '../notifications/service.mjs';
 import { resolveAccess } from '../team/access.mjs';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -12,7 +12,7 @@ import { ApiError } from '../../middleware/errors.mjs';
 import { transaction } from '../../shared/database/connection.mjs';
 import { encryptPayload, decryptPayload } from '../mail/crypto.mjs';
 import { requestEmailChange, cancelEmailChange } from './email.mjs';
-import { newTotpSecret, verifyTotp } from './totp.mjs';
+import { newTotpSecret, matchingTotpStep } from './totp.mjs';
 
 const short = z.string().trim().max(160);
 const profileInput = z
@@ -120,16 +120,7 @@ async function notificationFilter(userId, deps) {
     inapp: { $ne: false },
     $or: [
       { workspaceId: null },
-      ...(access
-        ? [
-            {
-              workspaceId: access.workspace._id,
-              ...(access.branchIds
-                ? { branchIds: { $not: { $elemMatch: { $nin: access.branchIds } } } }
-                : {}),
-            },
-          ]
-        : []),
+      ...(access ? [notificationWorkspaceScope(access.workspace._id, access.branchIds)] : []),
     ],
   };
 }
@@ -376,16 +367,15 @@ export function accountRoutes(deps) {
     const input = parse(z.object({ ...sensitive, enabled: z.boolean() }).strict(), req.body);
     const user = await authorizeSensitive(req, input, res);
     const active = await resolveSession(req, deps);
-    let secret;
+    let secret, enrollmentStep;
     const recovery = input.enabled ? createRecoveryCodes() : null;
     if (input.enabled) {
       if (user.twoFactorEnabled) throw new ApiError(409, 'ALREADY_ENABLED');
       if (!user.twoFactorPending) throw new ApiError(400, 'SETUP_REQUIRED');
       const pending = decryptPayload(user.twoFactorPending, deps.config.mailKey);
-      if (
-        pending.expiresAt <= deps.now().getTime() ||
-        !verifyTotp(pending.secret, input.code, deps.now().getTime())
-      )
+      const now = deps.now().getTime();
+      enrollmentStep = matchingTotpStep(pending.secret, input.code, now);
+      if (pending.expiresAt <= now || enrollmentStep === null)
         throw new ApiError(400, 'INVALID_TWO_FACTOR');
       secret = pending.secret;
     } else if (!user.twoFactorEnabled) throw new ApiError(409, 'ALREADY_DISABLED');
@@ -406,10 +396,16 @@ export function accountRoutes(deps) {
             twoFactorRecoveryHashes: recovery?.hashes || [],
             updatedAt: deps.now(),
             ...(input.enabled
-              ? { twoFactorSecret: encryptPayload({ secret }, deps.config.mailKey) }
+              ? {
+                  twoFactorSecret: encryptPayload({ secret }, deps.config.mailKey),
+                  twoFactorLastStep: enrollmentStep,
+                }
               : {}),
           },
-          $unset: { twoFactorPending: '', ...(!input.enabled ? { twoFactorSecret: '' } : {}) },
+          $unset: {
+            twoFactorPending: '',
+            ...(!input.enabled ? { twoFactorSecret: '', twoFactorLastStep: '' } : {}),
+          },
           $inc: { credentialsVersion: 1 },
         },
         { session },

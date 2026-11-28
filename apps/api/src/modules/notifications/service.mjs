@@ -2,6 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { encryptPayload } from '../mail/crypto.mjs';
 import { transaction } from '../../shared/database/connection.mjs';
 import { digest } from '../auth/sessions.mjs';
+export function notificationWorkspaceScope(workspaceId, branchIds) {
+  if (!branchIds) return { workspaceId };
+  return {
+    workspaceId,
+    branchIds: { $not: { $elemMatch: { $nin: branchIds } } },
+    $or: [{ kind: { $nin: ['reports', 'weekly'] } }, { 'branchIds.0': { $exists: true } }],
+  };
+}
+
 async function enqueue(user, notifications, deps, session) {
   const id = randomUUID();
   await deps.models.MailOutbox.insertOne(
@@ -12,12 +21,8 @@ async function enqueue(user, notifications, deps, session) {
       tokenDigest: digest(id),
       payload: encryptPayload(
         {
-          to: user.email,
-          essential: notifications.some((note) => note.kind === 'security'),
-          subject: user.locale === 'ar' ? 'تحديثات NUVIA' : 'NUVIA updates',
-          text: notifications
-            .map((n) => `${n.title}\n${n.body}\n${deps.config.appOrigin}/#${n.path}`)
-            .join('\n\n'),
+          notificationIds: notifications.map((note) => note._id),
+          workspaceIds: [...new Set(notifications.map((note) => note.workspaceId).filter(Boolean))],
         },
         deps.config.mailKey,
       ),
@@ -34,6 +39,51 @@ async function enqueue(user, notifications, deps, session) {
     { $set: { emailedAt: deps.now() } },
     { session },
   );
+}
+
+export async function notificationMail(user, queued, deps) {
+  const subject = user.locale === 'ar' ? 'تحديثات NUVIA' : 'NUVIA updates';
+  if (!Array.isArray(queued.notificationIds)) {
+    // Older jobs have only pre-rendered text and cannot establish its current branch scope.
+    if (!queued.essential) return null;
+    return {
+      subject,
+      text: `${user.locale === 'ar' ? 'راجع تحديثات أمان حسابك.' : 'Review your account security updates.'}\n${deps.config.appOrigin}/#/settings-security`,
+    };
+  }
+  const scope = [{ workspaceId: null }];
+  if (queued.workspaceIds?.length) {
+    const [owned, memberships] = await Promise.all([
+      deps.models.Workspace.find({ _id: { $in: queued.workspaceIds }, ownerUserId: user._id })
+        .select('_id')
+        .lean(),
+      deps.models.Membership.find({
+        workspaceId: { $in: queued.workspaceIds },
+        userId: user._id,
+        revokedAt: null,
+      })
+        .select('workspaceId branchIds')
+        .lean(),
+    ]);
+    if (owned.length) scope.push({ workspaceId: { $in: owned.map((w) => w._id) } });
+    for (const member of memberships)
+      scope.push(notificationWorkspaceScope(member.workspaceId, member.branchIds || []));
+  }
+  const notes = await deps.models.Notification.find({
+    _id: { $in: queued.notificationIds },
+    userId: user._id,
+    $or: scope,
+    ...(user.notificationPreferences?.email === false ? { kind: 'security' } : {}),
+  })
+    .sort({ createdAt: 1, _id: 1 })
+    .lean();
+  if (!notes.length) return null;
+  return {
+    subject,
+    text: notes
+      .map((n) => `${n.title}\n${n.body}\n${deps.config.appOrigin}/#${n.path}`)
+      .join('\n\n'),
+  };
 }
 export async function emitUserNotification(
   userId,
@@ -76,15 +126,18 @@ export async function emitWorkspaceNotification(
 ) {
   const workspace = await deps.models.Workspace.findById(workspaceId).lean();
   if (!workspace) return;
-  const members = await deps.models.Membership.find({
-    workspaceId,
-    revokedAt: null,
-    ...(branchIds?.length
-      ? { branchIds: { $all: branchIds } }
-      : branchId
-        ? { branchIds: branchId }
-        : {}),
-  }).lean();
+  const members =
+    Array.isArray(branchIds) && !branchIds.length
+      ? []
+      : await deps.models.Membership.find({
+          workspaceId,
+          revokedAt: null,
+          ...(branchIds?.length
+            ? { branchIds: { $all: branchIds } }
+            : branchId
+              ? { branchIds: branchId }
+              : {}),
+        }).lean();
   const users = await deps.models.User.find({
     _id: { $in: [...new Set([workspace.ownerUserId, ...members.map((m) => m.userId)])] },
     verifiedAt: { $ne: null },
@@ -129,20 +182,40 @@ export async function scheduleNotificationDigests(deps) {
   const users = await deps.models.User.find({
     'notificationPreferences.email': { $ne: false },
     verifiedAt: { $ne: null },
+    notificationDelivery: { $ne: 'Immediately' },
   })
+    .select('preferences.zone notificationDelivery notificationLastDigestAt')
+    .sort({ notificationDigestCheckedAt: 1, _id: 1 })
     .limit(1000)
     .lean();
+  if (users.length === 1000) {
+    await deps.models.User.updateMany(
+      { _id: { $in: users.map((user) => user._id) } },
+      { $set: { notificationDigestCheckedAt: deps.now() } },
+    );
+  }
+  const now = deps.now();
+  const localTimes = new Map();
   for (const user of users) {
-    if (user.notificationDelivery === 'Immediately') continue;
-    const now = deps.now(),
-      zone = user.preferences?.zone || 'UTC';
-    const parts = new Intl.DateTimeFormat('en', {
-      timeZone: zone,
-      hour: 'numeric',
-      hourCycle: 'h23',
-      weekday: 'short',
-    }).formatToParts(now);
-    if (Number(parts.find((p) => p.type === 'hour').value) !== 9) continue;
+    const zone = user.preferences?.zone || 'UTC';
+    if (!localTimes.has(zone)) {
+      try {
+        localTimes.set(
+          zone,
+          new Intl.DateTimeFormat('en', {
+            timeZone: zone,
+            hour: 'numeric',
+            hourCycle: 'h23',
+            weekday: 'short',
+          }).formatToParts(now),
+        );
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        localTimes.set(zone, null);
+      }
+    }
+    const parts = localTimes.get(zone);
+    if (!parts || Number(parts.find((p) => p.type === 'hour').value) !== 9) continue;
     const weekly = user.notificationDelivery === 'Weekly digest';
     if (weekly && parts.find((p) => p.type === 'weekday').value !== 'Mon') continue;
     if (

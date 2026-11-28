@@ -6,6 +6,10 @@ The original seven account schemas below are extended by `Product.mjs` for
 surveys/revisions/links, responses, memberships/invitations, analysis jobs,
 reports and public business pages. `index.mjs` is the authoritative model registry.
 
+Survey writes store the normalized title for case-insensitive Unicode header search.
+Older surveys remain searchable before their next edit. The workspace and update-time
+index orders results, and link existence checks apply the saved branch distribution.
+
 ## Model map
 
 The approved interface adds `Account.mjs` (`Notification` / `notifications`),
@@ -14,7 +18,7 @@ The approved interface adds `Account.mjs` (`Notification` / `notifications`),
 `actions`), `ContactRequest.mjs` (`ContactRequest` / `contact_requests`), and
 `SurveyStart` / `survey_starts` in `Product.mjs`. All executable schemas remain
 connection-scoped in this directory; former module schema paths re-export them.
-Profile/preferences, encrypted TOTP enrollment/secrets, recovery-code hashes,
+Profile/preferences, encrypted TOTP enrollment/secrets, the last accepted TOTP time step, recovery-code hashes,
 pending-email state and credential-bound proofs extend the existing account
 models. Anonymous survey starts record first interaction, completion and link/QR
 channel; they contain no browser fingerprint or inferred identity.

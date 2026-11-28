@@ -26,12 +26,14 @@ uv sync --project apps/ai-service --locked --all-extras
 
 These install libraries, not model weights. The default stack runs deterministic preparation
 and portable models. Optional versions are recorded in this app's `uv.lock`. The causal stack
-pins Torch 2.11.0, Transformers 4.57.1 and safetensors 0.6.2. Install a Torch build matching
+pins Torch 2.13.0, Transformers 5.10.4 and safetensors 0.6.2. Install a Torch build matching
 the actual CPU/CUDA machine in **this clone's interpreter**, never the original environment.
-For example, when the machine supports the vendor's CUDA 12.8 wheel:
+For example, after installing the transformers extra, use the following command on a machine
+that supports the vendor's CUDA 12.6 wheel. Additional wheel choices are listed in the
+[PyTorch 2.13.0 installation table](https://pytorch.org/get-started/previous-versions/#v2130).
 
 ```powershell
-uv pip install --python apps/ai-service/.venv/Scripts/python.exe --reinstall torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+uv pip install --python apps/ai-service/.venv/Scripts/python.exe --reinstall --no-deps torch==2.13.0 --index-url https://download.pytorch.org/whl/cu126
 apps/ai-service/.venv/Scripts/python.exe -c "import torch; print(torch.__version__); print(torch.cuda.is_available())"
 ```
 
@@ -41,10 +43,10 @@ when CUDA is unavailable. The ONNX extra installs CPU `onnxruntime`; CUDA ONNX n
 Verify `onnxruntime.get_available_providers()`. ONNX provider kernels can still dispatch some
 operators to CPU; this service does not establish complete GPU operator placement.
 
-The optional ONNX encoder and forecast adapters were executed against tiny temporary test-only
-graphs. A later [existing-Qwen trial](qwen-local-trial.md) verified actual CUDA loading, but
-did not establish an acceptable bilingual survey-draft profile and remains inactive. No weights
-were downloaded. Other trained packages, device acceptance and scientific quality remain separate.
+The optional tests create temporary ONNX graphs and a tiny Qwen2 safetensors package locally.
+The Qwen2 test loads its tokenizer and weights through the production adapter, then checks CPU
+generation. The [earlier Qwen trial](qwen-local-trial.md) exercised CUDA on its recorded runtime.
+That trial's bilingual survey-draft profile remains inactive.
 
 ## Configure privately
 

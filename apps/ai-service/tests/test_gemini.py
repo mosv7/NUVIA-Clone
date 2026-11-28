@@ -429,6 +429,33 @@ def test_cloud_forecasting_projects_exactly_the_supplied_dates(configured, monke
     assert prompt["parameters"]["futureDates"] == ["2026-02-01", "2026-02-02"]
 
 
+def test_cloud_forecasting_sends_only_numeric_observations_and_dates(monkeypatch):
+    from app.providers import gemini
+    from app.schemas.tasks import TaskRequest
+
+    parameters = {
+        "observations": [{"date": "2026-01-01", "value": 5.0}],
+        "futureDates": ["2026-01-02"],
+    }
+
+    def fake_post(_config, _operation, body):
+        prompt = json.loads(body["contents"][0]["parts"][0]["text"])
+        assert prompt == {"schemaVersion": 1, "locale": "en", "parameters": parameters}
+        return generated({"points": [{"date": "2026-01-02", "value": 5.0}], "sampleCount": 1})
+
+    monkeypatch.setattr(gemini, "post_json", fake_post)
+    gemini.run_task(
+        gemini.GeminiConfig(capability="forecasting", key="fixture", model="fixture"),
+        TaskRequest(
+            schemaVersion=1,
+            taskId="legacy-forecast",
+            locale="en",
+            evidence=[{"id": "legacy-response", "text": "Private source feedback."}],
+            parameters=parameters,
+        ),
+    )
+
+
 @pytest.mark.parametrize(
     "result",
     [
