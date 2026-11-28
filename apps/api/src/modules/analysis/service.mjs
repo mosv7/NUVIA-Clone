@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { executeTask } from '../../integrations/ai-service/client.mjs';
+import { capabilities, executeTask } from '../../integrations/ai-service/client.mjs';
 import { scopedJobs } from '../team/access.mjs';
 import { queueDatasetJobs } from './datasets.mjs';
 import { filterSchema } from '../feedback/service.mjs';
@@ -44,7 +44,10 @@ export const jobView = (j) => ({
   pipelineVersion: j.pipelineVersion,
 });
 
-export async function runJob(job, deps) {
+const readClusteringCapabilities = (deps) =>
+  capabilities(deps, { timeoutMs: Math.min(deps.config.aiTimeoutMs, 5000) });
+
+export async function runJob(job, deps, getCapabilities = () => readClusteringCapabilities(deps)) {
   const now = deps.now(),
     leaseId = randomUUID();
   const claimed = await deps.models.AnalysisJob.findOneAndUpdate(
@@ -75,18 +78,42 @@ export async function runJob(job, deps) {
       workspaceId: job.workspaceId,
     }).lean());
   if (job.responseId && !response) return;
-  const input = job.input || {
-    taskId: job._id,
-    locale: response.submittedLocale,
-    text: response.text,
-    sentences: response.preprocessing?.sentences,
-    evidence: [{ id: response._id, text: response.text }],
-  };
+  const { textClusteringSample, ...storedInput } = claimed.input || {};
+  let input = claimed.input
+    ? storedInput
+    : {
+        taskId: job._id,
+        locale: response.submittedLocale,
+        text: response.text,
+        sentences: response.preprocessing?.sentences,
+        evidence: [{ id: response._id, text: response.text }],
+      };
+  const clustering = job.capability === 'clustering';
+  const clusterCapability = clustering
+    ? (await getCapabilities()).capabilities.find((entry) => entry.capability === 'clustering')
+    : null;
+  const textClustering = clusterCapability?.provider === 'gemini';
+  if (textClustering) {
+    input = {
+      ...input,
+      ...textClusteringSample,
+      parameters: { ...(textClusteringSample || input).parameters },
+    };
+    delete input.parameters.vectors;
+    delete input.parameters.vectorBudgetBytes;
+  }
+  if (job.capability === 'forecasting') delete input.evidence;
   let result;
-  if (job.capability === 'clustering' && input.evidence.length < 5) {
-    result = { status: 'unavailable', error: 'insufficient_vector_budget' };
+  if (clusterCapability?.reason === 'service_unavailable') {
+    result = { status: 'failed', error: 'service_unavailable' };
+  } else if (clustering && input.evidence.length < 5) {
+    result = {
+      status: 'unavailable',
+      error: textClustering ? 'insufficient_evidence' : 'insufficient_vector_budget',
+    };
   } else if (
-    job.capability === 'clustering' &&
+    clustering &&
+    !textClustering &&
     input.parameters?.vectors?.length !== input.evidence?.length
   ) {
     result = { status: 'unavailable', error: 'embeddings_unavailable' };
@@ -115,7 +142,9 @@ export async function runJob(job, deps) {
       modelVersion: result.modelVersion,
       pipelineVersion: result.pipelineVersion,
     });
-  const reportCompleted = await transaction(deps, async (session) => {
+  if (result.status === 'succeeded' && (clustering || job.capability === 'forecasting'))
+    update.input = input;
+  const committed = await transaction(deps, async (session) => {
     const saved = await deps.models.AnalysisJob.updateOne(
       { _id: job._id, status: 'running', leaseId },
       {
@@ -200,9 +229,9 @@ export async function runJob(job, deps) {
         },
         { session },
       );
-    return Boolean(job.reportId && status === 'succeeded');
+    return true;
   });
-  if (reportCompleted)
+  if (committed && job.reportId && status === 'succeeded')
     await emitWorkspaceNotification(
       job.workspaceId,
       {
@@ -214,6 +243,8 @@ export async function runJob(job, deps) {
       },
       deps,
     ).catch(() => {});
+  if (committed && response && status === 'succeeded' && job.capability !== 'language')
+    return { workspaceId: response.workspaceId, branchId: response.branchId };
 }
 export async function retryJobs(access, responseId, deps, filters = filterSchema.parse({})) {
   const query = {
@@ -254,6 +285,7 @@ export async function retryJobs(access, responseId, deps, filters = filterSchema
 }
 
 export async function runPendingAnalysis(deps, { limit = 50 } = {}) {
+  if (!deps.config.aiServiceKey) return { processed: 0 };
   const now = deps.now();
   const jobs = await deps.models.AnalysisJob.find({
     $or: [
@@ -279,18 +311,23 @@ export async function runPendingAnalysis(deps, { limit = 50 } = {}) {
     );
   const order = ['normalization', 'language', 'sentiment', 'aspects', 'embeddings'];
   jobs.sort((a, b) => order.indexOf(a.capability) - order.indexOf(b.capability));
-  for (const job of jobs) await runJob(job, deps);
-  // Refresh complete-workspace and individual-branch datasets after response jobs progress.
-  const workspaceIds = [...new Set(jobs.filter((j) => j.responseId).map((j) => j.workspaceId))];
-  for (const workspaceId of workspaceIds) {
+  const changedBranches = new Map();
+  let registry;
+  for (const job of jobs) {
+    const changed = await runJob(job, deps, () => (registry ??= readClusteringCapabilities(deps)));
+    if (!changed) continue;
+    if (!changedBranches.has(changed.workspaceId))
+      changedBranches.set(changed.workspaceId, new Set());
+    changedBranches.get(changed.workspaceId).add(changed.branchId);
+  }
+  for (const [workspaceId, branchIds] of changedBranches) {
     const workspace = await deps.models.Workspace.findOne({ _id: workspaceId }).lean();
     if (!workspace) continue;
     const access = { workspace, role: 'owner', branchIds: null },
       filters = filterSchema.parse({});
     await queueDatasetJobs(access, filters, deps);
-    const branches = await deps.models.Branch.find({ workspaceId }).lean();
-    for (const branch of branches)
-      await queueDatasetJobs(access, { ...filters, branchId: branch._id }, deps);
+    for (const branchId of branchIds)
+      await queueDatasetJobs(access, { ...filters, branchId }, deps);
   }
   return { processed: jobs.length };
 }

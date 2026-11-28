@@ -3,13 +3,18 @@ import { z, parse } from '../../shared/validation.mjs';
 import { requireVerifiedUser } from '../auth/sessions.mjs';
 import { createLimiter } from '../../middleware/rate-limits.mjs';
 import { resolveAccess, branchAllowed } from '../team/access.mjs';
-import { filterSchema, listFeedback } from '../feedback/service.mjs';
-import { listSurveys } from '../surveys/service.mjs';
-import { reportAllowed } from '../reports/service.mjs';
+import { filterQuery } from '../feedback/service.mjs';
+import { searchSurveyTitles } from '../surveys/search.mjs';
+import { scopedReports } from '../reports/service.mjs';
 
 const inputSchema = z
   .object({
-    q: z.string().trim().max(200).default(''),
+    q: z
+      .string()
+      .trim()
+      .max(200)
+      .refine((value) => !value.includes('\0'))
+      .default(''),
     branchId: z.uuid().optional(),
   })
   .strict();
@@ -37,57 +42,37 @@ export function searchRoutes(deps) {
     if (matches('تقرير آراء العملاء', q))
       reportTitles.push({ locale: 'ar', 'content.title': { $in: [null, ''] } });
     const [feedback, surveys, reports] = await Promise.all([
-      listFeedback(
-        parse(filterSchema, { search: q, ...(branchId ? { branchId } : {}), pageSize: 4 }),
-        access,
-        deps,
-      ),
-      listSurveys(access, deps),
+      deps.models.Response.find(filterQuery({ search: q, branchId }, access))
+        .select('text surveyTitle branchName')
+        .sort({ createdAt: -1, _id: -1 })
+        .limit(4)
+        .lean(),
+      searchSurveyTitles(q, branchId, access, deps),
       deps.models.Report.find({
-        workspaceId: access.workspace._id,
+        ...scopedReports(access, branchId),
         $or: reportTitles,
-        ...(access.branchIds || branchId
-          ? {
-              branchIds: {
-                ...(access.branchIds
-                  ? { $not: { $elemMatch: { $nin: access.branchIds } }, $ne: [] }
-                  : {}),
-                ...(branchId ? { $all: [branchId] } : {}),
-              },
-            }
-          : {}),
       })
+        .select('locale content.title status')
         .sort({ createdAt: -1 })
         .limit(4)
         .lean(),
     ]);
     const results = [
-      ...feedback.responses.map((r) => ({
-        id: r.id,
+      ...feedback.map((r) => ({
+        id: r._id,
         title: r.text.slice(0, 240),
         section: 'Feedbacks',
         description: [r.surveyTitle, r.branchName].filter(Boolean).join(' · '),
-        path: '#/feedback-details?id=' + encodeURIComponent(r.id),
+        path: '#/feedback-details?id=' + encodeURIComponent(r._id),
       })),
-      ...surveys
-        .filter(
-          (s) =>
-            matches(s.title, q) &&
-            (!branchId || s.links.some((link) => link.branchId === branchId)),
-        )
-        .slice(0, 4)
-        .map((s) => ({
-          id: s.id,
-          title: s.title,
-          section: 'Surveys',
-          description: s.status,
-          path: '#/survey-edit?id=' + encodeURIComponent(s.id),
-        })),
+      ...surveys.map((s) => ({
+        id: s._id,
+        title: s.title,
+        section: 'Surveys',
+        description: s.status,
+        path: '#/survey-edit?id=' + encodeURIComponent(s._id),
+      })),
       ...reports
-        .filter(
-          (report) =>
-            reportAllowed(report, access) && (!access.branchIds || report.branchIds.length > 0),
-        )
         .map((report) => ({
           report,
           title:

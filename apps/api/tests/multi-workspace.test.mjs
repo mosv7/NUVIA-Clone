@@ -190,6 +190,21 @@ test('multi workspace selection persists per session and mutations never overwri
       .send({ branchType: 'multiple', branchName: 'Stale primary overwrite' })
       .expect(409);
     await owner.agent.get('/api/v1/analytics').set('X-Workspace-ID', first.id).expect(409);
+    for (const path of ['/api/v1/business-page/', '/API/v1/BUSINESS-PAGE']) {
+      await owner.agent
+        .put(path)
+        .set('Origin', deps.config.appOrigin)
+        .set('X-CSRF-Token', csrf)
+        .set('X-Workspace-ID', first.id)
+        .send({
+          slug: 'stale-overwrite',
+          enabled: true,
+          description: '',
+          logoUrl: '',
+          contactUrl: '',
+        })
+        .expect(409);
+    }
     const exportResponse = await owner.agent
       .get('/api/v1/feedback/export?expectedWorkspaceId=' + first.id)
       .expect(409);

@@ -3,23 +3,33 @@ import { datasetKey, datasetReadiness } from '../analysis/datasets.mjs';
 
 const weights = { positive: 10, negative: 0, neutral: 5, mixed: 5 };
 export const SCORING_VERSION = 'sentence-aspect-mean-v1';
-function score(mentions) {
-  return {
-    score: Number(
-      (mentions.reduce((n, m) => n + weights[m.label], 0) / mentions.length).toFixed(2),
-    ),
-    mentions: mentions.length,
-    lowSample: mentions.length < 10,
-    scoringVersion: SCORING_VERSION,
-  };
-}
-function period(date, timezone, interval) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(date);
+export const metricFields = {
+  branchId: 1,
+  branchName: 1,
+  createdAt: 1,
+  segments: 1,
+  analysisStatus: 1,
+  'questions.id': 1,
+  'questions.type': 1,
+  'questions.ratingMax': 1,
+  answers: {
+    $filter: { input: '$answers', as: 'answer', cond: { $isNumber: '$$answer.value' } },
+  },
+  'analysis.sentiment.label': 1,
+  'analysis.aspects.mentions.aspect': 1,
+  'analysis.aspects.mentions.label': 1,
+};
+export const datasetVersionFields = {
+  'analysis.sentiment.modelVersion': 1,
+  'analysis.sentiment.pipelineVersion': 1,
+  'analysis.aspects.modelVersion': 1,
+  'analysis.aspects.pipelineVersion': 1,
+  'analysis.embeddings.modelVersion': 1,
+  'analysis.embeddings.pipelineVersion': 1,
+};
+
+function period(date, formatter, interval) {
+  const parts = formatter.formatToParts(date);
   const get = (type) => parts.find((p) => p.type === type).value;
   let value = `${get('year')}-${get('month')}-${get('day')}`;
   if (interval === 'month') value = value.slice(0, 7);
@@ -31,7 +41,14 @@ function period(date, timezone, interval) {
   return value;
 }
 export function aggregateResponses(responses, timezone = 'Africa/Cairo', interval = 'day') {
-  const ratings = [];
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const ratings = { sum: 0, count: 0 };
+  let analyzedResponses = 0;
   const sentiments = {},
     aspects = new Map(),
     series = new Map(),
@@ -40,14 +57,15 @@ export function aggregateResponses(responses, timezone = 'Africa/Cairo', interva
   for (const r of responses) {
     const label = r.analysis?.sentiment?.label;
     if (label) sentiments[label] = (sentiments[label] || 0) + 1;
-    const p = period(r.createdAt, timezone, interval);
+    if (r.analysisStatus === 'succeeded') analyzedResponses++;
+    const p = period(r.createdAt, formatter, interval);
     if (!series.has(p))
       series.set(p, {
         date: p,
         totalResponses: 0,
         sentimentDistribution: {},
         aspects: new Map(),
-        ratings: [],
+        ratings: { sum: 0, count: 0 },
       });
     const bucket = series.get(p);
     bucket.totalResponses++;
@@ -59,7 +77,7 @@ export function aggregateResponses(responses, timezone = 'Africa/Cairo', interva
         totalResponses: 0,
         sentimentDistribution: {},
         aspects: new Map(),
-        ratings: [],
+        ratings: { sum: 0, count: 0 },
       });
     const branch = comparisons.get(r.branchId);
     const ratingQuestions = new Map(
@@ -72,17 +90,21 @@ export function aggregateResponses(responses, timezone = 'Africa/Cairo', interva
         answer.value >= 1 &&
         answer.value <= ratingQuestions.get(answer.questionId)
       ) {
-        ratings.push((answer.value * 5) / ratingQuestions.get(answer.questionId));
-        bucket.ratings.push((answer.value * 5) / ratingQuestions.get(answer.questionId));
-        branch.ratings.push((answer.value * 5) / ratingQuestions.get(answer.questionId));
+        const rating = (answer.value * 5) / ratingQuestions.get(answer.questionId);
+        for (const totals of [ratings, bucket.ratings, branch.ratings]) {
+          totals.sum += rating;
+          totals.count++;
+        }
       }
     }
     branch.totalResponses++;
     if (label) branch.sentimentDistribution[label] = (branch.sentimentDistribution[label] || 0) + 1;
     for (const mention of r.analysis?.aspects?.mentions || []) {
       for (const map of [aspects, bucket.aspects, branch.aspects]) {
-        if (!map.has(mention.aspect)) map.set(mention.aspect, []);
-        map.get(mention.aspect).push(mention);
+        if (!map.has(mention.aspect)) map.set(mention.aspect, { sum: 0, count: 0 });
+        const totals = map.get(mention.aspect);
+        totals.sum += weights[mention.label];
+        totals.count++;
       }
     }
     for (const [questionId, values] of Object.entries(r.segments || {}))
@@ -101,14 +123,18 @@ export function aggregateResponses(responses, timezone = 'Africa/Cairo', interva
           segment.sentimentDistribution[label] = (segment.sentimentDistribution[label] || 0) + 1;
       }
   }
-  const ratingMetrics = (values) => ({
-    averageRating: values.length
-      ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2))
-      : null,
-    ratingAnswerCount: values.length,
+  const ratingMetrics = ({ sum, count }) => ({
+    averageRating: count ? Number((sum / count).toFixed(2)) : null,
+    ratingAnswerCount: count,
   });
   const aspectScores = (map) =>
-    [...map].map(([aspect, mentions]) => ({ aspect, ...score(mentions) }));
+    [...map].map(([aspect, { sum, count }]) => ({
+      aspect,
+      score: Number((sum / count).toFixed(2)),
+      mentions: count,
+      lowSample: count < 10,
+      scoringVersion: SCORING_VERSION,
+    }));
   const trends = [...series.values()]
     .sort((a, b) => a.date.localeCompare(b.date))
     .map(({ aspects, ratings: values, ...bucket }) => ({
@@ -116,7 +142,6 @@ export function aggregateResponses(responses, timezone = 'Africa/Cairo', interva
       ...ratingMetrics(values),
       aspectScores: aspectScores(aspects),
     }));
-  const analyzedResponses = responses.filter((r) => r.analysisStatus === 'succeeded').length;
   const alerts = [];
   // Deterministic, explicitly versioned observed change alerts; never forecasts.
   for (let index = 1; index < trends.length; index++)
@@ -161,7 +186,24 @@ export function aggregateResponses(responses, timezone = 'Africa/Cairo', interva
   };
 }
 export async function analytics(filters, access, deps) {
-  const responses = await deps.models.Response.find(filterQuery(filters, access)).lean();
+  const query = filterQuery(filters, access);
+  const responses = await deps.models.Response.aggregate([
+    { $match: query },
+    {
+      $project: {
+        ...metricFields,
+        ...datasetVersionFields,
+        // Match JS String.trim(), including its treatment of BOM and nonbreaking spaces.
+        hasText: {
+          $regexMatch: {
+            input: { $ifNull: ['$text', ''] },
+            regex:
+              '[^\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]',
+          },
+        },
+      },
+    },
+  ]);
   const metrics = aggregateResponses(
     responses,
     access.workspace.reportingTimezone,
@@ -178,70 +220,83 @@ export async function analytics(filters, access, deps) {
   metrics.completedSessions = null;
   metrics.completionRate = null;
   if (completionSupported) {
-    const startQuery = filterQuery(filters, access);
     const [started, completed] = await Promise.all([
-      deps.models.SurveyStart.countDocuments(startQuery),
-      deps.models.SurveyStart.countDocuments({ ...startQuery, completedAt: { $ne: null } }),
+      deps.models.SurveyStart.countDocuments(query),
+      deps.models.SurveyStart.countDocuments({ ...query, completedAt: { $ne: null } }),
     ]);
     metrics.startedSessions = started;
     metrics.completedSessions = completed;
     metrics.completionRate = started ? completed / started : null;
   }
-  const readiness = datasetReadiness(responses, metrics),
+  const readiness = datasetReadiness(
+      responses.reduce((count, row) => count + Number(row.hasText), 0),
+      metrics,
+    ),
     key = datasetKey(responses, filters.interval, access.workspace.reportingTimezone);
   const jobs = await deps.models.AnalysisJob.find({
     workspaceId: access.workspace._id,
     datasetKey: key,
     capability: { $in: ['clustering', 'forecasting'] },
-  }).lean();
-  const ids = new Set(responses.map((r) => r._id));
+  })
+    .select(
+      'capability status error result modelVersion pipelineVersion input.evidence.id input.parameters.sampled',
+    )
+    .lean();
   const cluster = jobs.find((j) => j.capability === 'clustering' && j.status === 'succeeded');
-  const summaries = cluster
-    ? await deps.models.AnalysisJob.find({
+  if (cluster) {
+    const byId = new Map(responses.map((row) => [row._id, row]));
+    const clusters = cluster.result.clusters.filter((c) => c.memberIds.every((id) => byId.has(id)));
+    const evidenceIds = [
+      ...new Set(clusters.flatMap((c) => c.evidenceIds).filter((id) => byId.has(id))),
+    ];
+    const [summaries, sources] = await Promise.all([
+      deps.models.AnalysisJob.find({
         workspaceId: access.workspace._id,
         parentJobId: cluster._id,
         purpose: 'cluster_summary',
       })
+        .select(
+          'clusterId status modelVersion pipelineVersion input.evidence.id input.parameters.coverage result.summary result.title result.evidence',
+        )
         .sort({ createdAt: -1 })
-        .lean()
-    : [];
-  if (cluster)
-    metrics.topics = cluster.result.clusters
-      .filter((c) => c.memberIds.every((id) => ids.has(id)))
-      .map((c) => {
-        const child = summaries.find(
-          (job) =>
-            job.clusterId === c.id &&
-            job.input?.evidence?.every((e) => c.memberIds.includes(e.id) && ids.has(e.id)),
-        );
-        const summary = child?.status === 'succeeded' ? child.result : null;
-        return {
-          ...c,
-          labelKind: 'cluster_identifier',
-          summaryStatus: child?.status || 'awaiting_analysis',
-          summary: summary?.summary || null,
-          summaryTitle: summary?.title || null,
-          summaryEvidence: summary?.evidence || [],
-          summaryCoverage: child?.input.parameters.coverage || null,
-          summaryModelVersion: summary ? child.modelVersion : null,
-          summaryPipelineVersion: summary ? child.pipelineVersion : null,
-          count: c.memberIds.length,
-          modelVersion: cluster.modelVersion,
-          pipelineVersion: cluster.pipelineVersion,
-          evidence: c.evidenceIds.map((id) => ({
-            id,
-            text: responses.find((r) => r._id === id)?.text,
-          })),
-          emerging:
-            c.memberIds.length >= 3 &&
-            c.memberIds.every(
-              (id) =>
-                responses.find((r) => r._id === id)?.createdAt >=
-                new Date(deps.now().getTime() - 7 * 86400000),
-            ),
-          emergingMethod: 'all-members-observed-in-last-seven-days-v1',
-        };
-      });
+        .lean(),
+      deps.models.Response.find({ ...query, _id: { $in: evidenceIds } })
+        .select('text')
+        .lean(),
+    ]);
+    const evidenceText = new Map(sources.map((row) => [row._id, row.text]));
+    const emergingSince = new Date(deps.now().getTime() - 7 * 86400000);
+    metrics.topics = clusters.map((c) => {
+      const child = summaries.find(
+        (job) =>
+          job.clusterId === c.id &&
+          job.input?.evidence?.every((e) => c.memberIds.includes(e.id) && byId.has(e.id)),
+      );
+      const summary = child?.status === 'succeeded' ? child.result : null;
+      return {
+        ...c,
+        labelKind: 'cluster_identifier',
+        summaryStatus: child?.status || 'awaiting_analysis',
+        summary: summary?.summary || null,
+        summaryTitle: summary?.title || null,
+        summaryEvidence: summary?.evidence || [],
+        summaryCoverage: child?.input?.parameters?.coverage || null,
+        summaryModelVersion: summary ? child.modelVersion : null,
+        summaryPipelineVersion: summary ? child.pipelineVersion : null,
+        count: c.memberIds.length,
+        modelVersion: cluster.modelVersion,
+        pipelineVersion: cluster.pipelineVersion,
+        evidence: c.evidenceIds.map((id) => ({
+          id,
+          text: evidenceText.get(id),
+        })),
+        emerging:
+          c.memberIds.length >= 3 &&
+          c.memberIds.every((id) => byId.get(id).createdAt >= emergingSince),
+        emergingMethod: 'all-members-observed-in-last-seven-days-v1',
+      };
+    });
+  }
   const forecast = jobs.find((j) => j.capability === 'forecasting' && j.status === 'succeeded');
   if (forecast)
     metrics.forecasts = [

@@ -17,10 +17,12 @@ export const userSchema = defineSchema('users', {
   notificationPreferences: Schema.Types.Mixed,
   notificationDelivery: String,
   notificationLastDigestAt: Date,
+  notificationDigestCheckedAt: Date,
   weeklyReportsEnabled: { type: Boolean, default: false },
   weeklyReportsLastCheckedAt: Date,
   twoFactorEnabled: { type: Boolean, default: false },
   twoFactorSecret: Schema.Types.Mixed,
+  twoFactorLastStep: { type: Number, min: 0, validate: Number.isSafeInteger },
   twoFactorPending: Schema.Types.Mixed,
   twoFactorRecoveryHashes: { type: [String], default: [] },
   googleSubject: String,
@@ -32,3 +34,5 @@ userSchema.index(
   { googleSubject: 1 },
   { unique: true, partialFilterExpression: { googleSubject: { $type: 'string' } } },
 );
+
+userSchema.index({ notificationDigestCheckedAt: 1, _id: 1 });

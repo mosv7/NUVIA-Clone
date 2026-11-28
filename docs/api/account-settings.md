@@ -22,8 +22,10 @@ enter DTOs.
 | POST        | `/account/two-factor`                     | `{currentPassword,enabled,code}` verifies enrollment/current second factor. Recovery codes appear once after enabling; only hashes persist. |
 | POST        | `/public/contact`                         | Public bounded `{name,email,company}`; Origin/rate-limited. `202 accepted` means saved, not inbox delivery or a scheduled meeting.          |
 
-TOTP or an unused recovery code is accepted where second-factor proof is
-required. Public login accepts optional `code`; correct passwords return
+An authenticator time step can be accepted once per enrollment across sign-in,
+Google linking and sensitive settings, including the code used to enable it.
+Users can supply the next authenticator code or an unused recovery code.
+Public login accepts optional `code`; correct passwords return
 `TWO_FACTOR_REQUIRED` when another factor is needed. See
 [external integrations](../development/external-integrations.md) for Google
 linking and billing.
@@ -33,6 +35,11 @@ and digests use the encrypted outbox and existing worker. Digest windows use the
 saved timezone at 09:00, weekly on Monday; a stopped worker cannot deliver at a
 scheduled time. File mode writes private JSON; SMTP acceptance remains external.
 Bodies use generic metadata and links, not copied customer feedback text.
+The worker checks current workspace membership and all required branches before
+rendering each notification email. A digest can retain some authorized entries
+after an assignment changes. A job with no remaining entries expires. Legacy
+queued messages without notification IDs expire, except essential messages,
+which deliver a generic account-security notice.
 
 Weekly report generation requires an explicit saved `weekly` toggle (default false).
 Monday at 09:00 in the saved timezone, the worker creates one report per workspace

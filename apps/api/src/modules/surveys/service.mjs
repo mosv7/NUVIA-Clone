@@ -3,16 +3,20 @@ import { ApiError } from '../../middleware/errors.mjs';
 import { transaction } from '../../shared/database/connection.mjs';
 import { assertBranches, requireWrite } from '../team/access.mjs';
 import { validateAnswers } from './validation.mjs';
+import { normalizeSurveyTitle } from './search.mjs';
 import { queueResponseJobs } from '../analysis/service.mjs';
 import { emitWorkspaceNotification } from '../notifications/service.mjs';
 
-export async function surveyView(s, access, deps) {
-  const links = await deps.models.SurveyLink.find({
-    surveyId: s._id,
-    ...(access.branchIds ? { branchId: { $in: access.branchIds } } : {}),
-  })
-    .sort({ createdAt: -1 })
-    .lean();
+function surveyVisible(survey, links, access) {
+  if (!access.branchIds) return true;
+  if (links.length) return links.every((link) => access.branchIds.includes(link.branchId));
+  return (
+    access.role !== 'viewer' &&
+    Boolean(survey.draftBranchIds?.every((id) => access.branchIds.includes(id)))
+  );
+}
+
+function surveyDto(s, links, counts, origin) {
   return {
     id: s._id,
     title: s.title,
@@ -23,24 +27,8 @@ export async function surveyView(s, access, deps) {
     questions: s.questions,
     revision: s.revision,
     status: s.status,
-    responseCount: await deps.models.Response.countDocuments({
-      surveyId: s._id,
-      workspaceId: access.workspace._id,
-      ...(access.branchIds ? { branchId: { $in: access.branchIds } } : {}),
-    }),
-    responsesByChannel: Object.fromEntries(
-      await Promise.all(
-        ['qr', 'link'].map(async (channel) => [
-          channel,
-          await deps.models.Response.countDocuments({
-            surveyId: s._id,
-            workspaceId: access.workspace._id,
-            ...(access.branchIds ? { branchId: { $in: access.branchIds } } : {}),
-            sourceChannel: channel,
-          }),
-        ]),
-      ),
-    ),
+    responseCount: counts?.total ?? 0,
+    responsesByChannel: { qr: counts?.qr ?? 0, link: counts?.link ?? 0 },
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
     links: links.map((l) => ({
@@ -49,9 +37,63 @@ export async function surveyView(s, access, deps) {
       revision: l.revision,
       enabled: l.enabled,
       token: l.token,
-      url: `${deps.config.appOrigin}/#/s/${l.token}`,
+      url: `${origin}/#/s/${l.token}`,
     })),
   };
+}
+
+async function surveyViews(surveys, access, deps) {
+  if (!surveys.length) return [];
+  const workspaceId = access.workspace._id;
+  const links = await deps.models.SurveyLink.find({
+    workspaceId,
+    surveyId: { $in: surveys.map((s) => s._id) },
+  })
+    .select('surveyId branchId revision enabled token')
+    .sort({ createdAt: -1 })
+    .lean();
+  const bySurvey = new Map();
+  for (const link of links) {
+    if (!bySurvey.has(link.surveyId)) bySurvey.set(link.surveyId, []);
+    bySurvey.get(link.surveyId).push(link);
+  }
+  // Historical disabled distributions participate in authorization alongside live links.
+  const visible = surveys.filter((survey) =>
+    surveyVisible(survey, bySurvey.get(survey._id) || [], access),
+  );
+  if (!visible.length) return [];
+  const counts = await deps.models.Response.aggregate([
+    {
+      $match: {
+        workspaceId,
+        surveyId: { $in: visible.map((s) => s._id) },
+        ...(access.branchIds ? { branchId: { $in: access.branchIds } } : {}),
+      },
+    },
+    {
+      $group: {
+        _id: '$surveyId',
+        total: { $sum: 1 },
+        qr: { $sum: { $cond: [{ $eq: ['$sourceChannel', 'qr'] }, 1, 0] } },
+        link: { $sum: { $cond: [{ $eq: ['$sourceChannel', 'link'] }, 1, 0] } },
+      },
+    },
+  ]);
+  const countBySurvey = new Map(counts.map((row) => [row._id, row]));
+  return visible.map((survey) =>
+    surveyDto(
+      survey,
+      bySurvey.get(survey._id) || [],
+      countBySurvey.get(survey._id),
+      deps.config.appOrigin,
+    ),
+  );
+}
+
+export async function surveyView(s, access, deps) {
+  const [view] = await surveyViews([s], access, deps);
+  if (!view) throw new ApiError(404, 'NOT_FOUND');
+  return view;
 }
 export async function findSurvey(id, access, deps, session) {
   const survey = await deps.models.Survey.findOne(
@@ -62,35 +104,37 @@ export async function findSurvey(id, access, deps, session) {
   if (!survey) throw new ApiError(404, 'NOT_FOUND');
   if (access.branchIds) {
     // A branch manager may only modify surveys whose complete distribution is authorized.
-    const links = await deps.models.SurveyLink.find({ surveyId: id }, null, { session }).lean();
-    if (
-      !links.length &&
-      (!survey.draftBranchIds || survey.draftBranchIds.some((id) => !access.branchIds.includes(id)))
-    )
-      throw new ApiError(404, 'NOT_FOUND');
-    if (links.some((l) => !access.branchIds.includes(l.branchId)))
-      throw new ApiError(404, 'NOT_FOUND');
-    if (access.role === 'viewer' && !links.some((l) => access.branchIds.includes(l.branchId)))
-      throw new ApiError(404, 'NOT_FOUND');
+    const links = await deps.models.SurveyLink.find(
+      { workspaceId: access.workspace._id, surveyId: id },
+      'branchId',
+      { session },
+    ).lean();
+    if (!surveyVisible(survey, links, access)) throw new ApiError(404, 'NOT_FOUND');
   }
   return survey;
 }
 export async function listSurveys(access, deps) {
-  const surveys = await deps.models.Survey.find({
+  const cursor = deps.models.Survey.find({
     workspaceId: access.workspace._id,
     deletedAt: null,
     status: { $ne: 'archived' },
   })
     .sort({ updatedAt: -1 })
-    .lean();
+    .lean()
+    .cursor({ batchSize: 200 });
   const result = [];
-  for (const s of surveys) {
-    try {
-      await findSurvey(s._id, access, deps);
-      result.push(await surveyView(s, access, deps));
-    } catch (error) {
-      if (error.code !== 'NOT_FOUND') throw error;
+  let batch = [];
+  try {
+    for await (const survey of cursor) {
+      batch.push(survey);
+      if (batch.length === 200) {
+        result.push(...(await surveyViews(batch, access, deps)));
+        batch = [];
+      }
     }
+    result.push(...(await surveyViews(batch, access, deps)));
+  } finally {
+    await cursor.close();
   }
   return result;
 }
@@ -101,6 +145,7 @@ export async function createSurvey(input, access, deps) {
     workspaceId: access.workspace._id,
     draftBranchIds: access.branchIds,
     ...input,
+    searchTitle: normalizeSurveyTitle(input.title),
     status: 'draft',
     revision: 1,
     version: 1,
@@ -118,7 +163,14 @@ export async function editSurvey(id, input, access, deps) {
   void ignored;
   const updated = await deps.models.Survey.findOneAndUpdate(
     { _id: id, version: current.version },
-    { $set: { ...fields, updatedAt: deps.now() }, $inc: { revision: 1, version: 1 } },
+    {
+      $set: {
+        ...fields,
+        searchTitle: normalizeSurveyTitle(fields.title ?? current.title),
+        updatedAt: deps.now(),
+      },
+      $inc: { revision: 1, version: 1 },
+    },
     { returnDocument: 'after' },
   ).lean();
   if (!updated) throw new ApiError(409, 'SURVEY_CHANGED');

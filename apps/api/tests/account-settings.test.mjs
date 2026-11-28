@@ -2,9 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestDatabase } from './helpers/database.mjs';
 import { createHttp } from './helpers/http.mjs';
-import { decryptPayload } from '../src/modules/mail/crypto.mjs';
+import { decryptPayload, encryptPayload } from '../src/modules/mail/crypto.mjs';
 import { totp, verifyTotp } from '../src/modules/account/totp.mjs';
-import { recoveryDigest } from '../src/modules/account/recovery.mjs';
+import { recoveryDigest, verifySecondFactor } from '../src/modules/account/recovery.mjs';
+import { randomUUID } from 'node:crypto';
 import {
   emitWorkspaceNotification,
   emitUserNotification,
@@ -196,7 +197,7 @@ test('recovery codes are shown once, hashed at rest and consumed atomically duri
     await http.mutate('post', '/account/two-factor', {
       currentPassword: password,
       enabled: false,
-      code: totp(setup.body.secret),
+      code: enabled.body.recoveryCodes[1],
     });
     assert.equal((await http.get('/account')).body.twoFA, false);
   } finally {
@@ -267,6 +268,8 @@ test('TOTP matches RFC SHA1 vector and rejects malformed or expired codes', () =
 });
 test('approved account settings persist profile preferences and enforce TOTP and session ownership', async () => {
   const deps = await createTestDatabase();
+  let clock = Date.now();
+  deps.now = () => new Date(clock);
   try {
     const http = createHttp(deps),
       other = createHttp(deps),
@@ -325,22 +328,61 @@ test('approved account settings persist profile preferences and enforce TOTP and
     await http.mutate('post', '/account/two-factor', {
       currentPassword: password,
       enabled: true,
-      code: totp(setup.body.secret),
+      code: totp(setup.body.secret, clock),
     });
     assert.equal((await http.get('/account')).body.twoFA, true);
     const user = await deps.models.User.findOne({ email: 'settings@example.test' }).lean();
     assert.ok(!JSON.stringify(user.twoFactorSecret).includes(setup.body.secret));
     await other.mutate('post', '/auth/login', { email: 'settings@example.test', password }, 401);
+    const usedCode = await other.mutate(
+      'post',
+      '/auth/login',
+      { email: 'settings@example.test', password, code: totp(setup.body.secret, clock) },
+      401,
+    );
+    assert.equal(usedCode.body.error.code, 'INVALID_TWO_FACTOR');
+    clock += 30000;
     await other.mutate('post', '/auth/login', {
       email: 'settings@example.test',
       password,
-      code: totp(setup.body.secret),
+      code: totp(setup.body.secret, clock),
     });
     const others = (await other.get('/account/sessions')).body.sessions;
     const foreign = others.find((s) => !s.current);
     assert.ok(foreign);
     await other.mutate('delete', '/account/sessions/' + foreign.id);
     await http.get('/account', 401);
+  } finally {
+    await deps.cleanup();
+  }
+});
+test('legacy authenticator enrollment claims each accepted time step once across concurrent checks', async () => {
+  const deps = await createTestDatabase();
+  try {
+    const time = new Date('2026-01-15T10:00:00Z');
+    deps.now = () => time;
+    const secret = 'JBSWY3DPEHPK3PXP';
+    const row = await deps.models.User.insertOne({
+      _id: randomUUID(),
+      name: 'Test user',
+      email: 'totp-step@example.test',
+      locale: 'en',
+      passwordHash: 'test-only',
+      credentialsVersion: 1,
+      termsAcceptedAt: time,
+      createdAt: time,
+      updatedAt: time,
+      twoFactorEnabled: true,
+      twoFactorSecret: encryptPayload({ secret }, deps.config.mailKey),
+    });
+    const code = totp(secret, time.getTime());
+    const claims = await Promise.all([
+      verifySecondFactor(row, code, deps),
+      verifySecondFactor(row, code, deps),
+    ]);
+    assert.equal(claims.filter(Boolean).length, 1);
+    assert.equal(await verifySecondFactor(row, totp(secret, time.getTime() - 30000), deps), false);
+    assert.equal(await verifySecondFactor(row, totp(secret, time.getTime() + 30000), deps), true);
   } finally {
     await deps.cleanup();
   }

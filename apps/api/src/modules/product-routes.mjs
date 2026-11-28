@@ -1,3 +1,4 @@
+import { pipeline } from 'node:stream/promises';
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z, parse, uuid, locale, email, token } from '../shared/validation.mjs';
@@ -5,6 +6,7 @@ import { requireVerifiedUser, resolveSession } from './auth/sessions.mjs';
 import { csrfMiddleware } from '../middleware/security.mjs';
 import { createLimiter } from '../middleware/rate-limits.mjs';
 import { resolveAccess, requireWrite, scopedJobs } from './team/access.mjs';
+import { isTeamAcceptancePath } from './workspaces/request-context.mjs';
 import { surveyInput, surveyPatch, publicInput } from './surveys/validation.mjs';
 import {
   createSurvey,
@@ -38,7 +40,7 @@ import {
   createReport,
   findReport,
   reportView,
-  reportAllowed,
+  scopedReports,
   assistant,
 } from './reports/service.mjs';
 import { exportReport } from './reports/pdf.mjs';
@@ -108,7 +110,7 @@ export function productRoutes(deps) {
           csrfMiddleware(deps)(req, res, (error) => (error ? reject(error) : resolve())),
         );
       limit(`product:${req.user.id}`, 300, 900000, res);
-      if (req.originalUrl.split('?')[0] !== '/api/v1/team/accept')
+      if (!isTeamAcceptancePath(req.originalUrl))
         req.access = await resolveAccess(req.user.id, deps);
       next();
     },
@@ -196,8 +198,15 @@ export function productRoutes(deps) {
     res
       .set('Content-Type', 'text/csv; charset=utf-8')
       .set('Content-Disposition', 'attachment; filename="nuvia-feedback.csv"');
-    res.write(
-      '\uFEFF' +
+    const responses = deps.models.Response.find(query)
+      .select(
+        'surveyTitle revision branchName createdAt language text analysis.sentiment.label analysisStatus segments answers',
+      )
+      .sort({ createdAt: -1 })
+      .lean()
+      .cursor();
+    await pipeline(async function* () {
+      yield '\uFEFF' +
         csvRow([
           'id',
           'survey',
@@ -210,30 +219,27 @@ export function productRoutes(deps) {
           'analysisStatus',
           'segments',
           'answers',
-        ]),
-    );
-    for await (const response of deps.models.Response.find(query)
-      .sort({ createdAt: -1 })
-      .lean()
-      .cursor()) {
-      if (req.destroyed) break;
-      res.write(
-        csvRow([
-          response._id,
-          response.surveyTitle,
-          response.revision,
-          response.branchName,
-          response.createdAt.toISOString(),
-          response.language,
-          response.text,
-          response.analysis?.sentiment?.label,
-          response.analysisStatus,
-          JSON.stringify(response.segments),
-          JSON.stringify(response.answers),
-        ]),
-      );
-    }
-    res.end();
+        ]);
+      try {
+        for await (const response of responses) {
+          yield csvRow([
+            response._id,
+            response.surveyTitle,
+            response.revision,
+            response.branchName,
+            response.createdAt.toISOString(),
+            response.language,
+            response.text,
+            response.analysis?.sentiment?.label,
+            response.analysisStatus,
+            JSON.stringify(response.segments),
+            JSON.stringify(response.answers),
+          ]);
+        }
+      } finally {
+        await responses.close();
+      }
+    }, res);
   });
   router.get('/feedback/:id', async (req, res) => {
     const response = await findResponse(uuid(req.params.id), req.access, deps);
@@ -269,11 +275,11 @@ export function productRoutes(deps) {
     res.json(await retryJobs(req.access, input.responseId, deps, input.filters));
   });
   router.get('/reports', async (req, res) => {
-    const reports = await deps.models.Report.find({ workspaceId: req.access.workspace._id })
+    const reports = await deps.models.Report.find(scopedReports(req.access))
       .sort({ createdAt: -1 })
       .limit(100)
       .lean();
-    res.json({ reports: reports.filter((r) => reportAllowed(r, req.access)).map(reportView) });
+    res.json({ reports: reports.map(reportView) });
   });
   router.post('/reports', async (req, res) => {
     requireWrite(req.access);

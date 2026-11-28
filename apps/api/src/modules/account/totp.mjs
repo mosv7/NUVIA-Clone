@@ -19,9 +19,15 @@ export function totp(secret, time = Date.now()) {
   const offset = digest.at(-1) & 15;
   return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0');
 }
+export function matchingTotpStep(secret, code, time = Date.now()) {
+  if (!/^[0-9]{6}$/.test(code || '')) return null;
+  const current = Math.floor(time / 30000);
+  for (const step of [current + 1, current, current - 1]) {
+    if (step >= 0 && timingSafeEqual(Buffer.from(totp(secret, step * 30000)), Buffer.from(code)))
+      return step;
+  }
+  return null;
+}
 export function verifyTotp(secret, code, time = Date.now()) {
-  if (!/^[0-9]{6}$/.test(code || '')) return false;
-  return [-1, 0, 1].some((step) =>
-    timingSafeEqual(Buffer.from(totp(secret, time + step * 30000)), Buffer.from(code)),
-  );
+  return matchingTotpStep(secret, code, time) !== null;
 }

@@ -13,6 +13,7 @@ export const workspaceSchema = defineSchema('workspaces', {
   createdAt: date,
   updatedAt: date,
   weeklyReportCheckedAt: Date,
+  invitationSequence: Number,
 });
 // Existing databases keep their legacy unique index until an explicit reviewed migration.
 workspaceSchema.index({ ownerUserId: 1, createdAt: 1 }, { name: 'workspace_owner_created' });

@@ -1,6 +1,7 @@
 import { decryptPayload } from './crypto.mjs';
 import { createMailAdapter } from '../../integrations/mail/adapters.mjs';
 import { randomUUID } from 'node:crypto';
+import { notificationMail } from '../notifications/service.mjs';
 export async function deliverPendingMail(
   deps,
   { limit = 10, adapter = createMailAdapter(deps.config) } = {},
@@ -37,12 +38,11 @@ export async function deliverPendingMail(
     try {
       if (job.kind === 'notification') {
         const user = await deps.models.User.findById(job.userId).lean();
-        const message = job.payload ? decryptPayload(job.payload, deps.config.mailKey) : null;
-        if (
-          !user ||
-          !message ||
-          (user.notificationPreferences?.email === false && !message.essential)
-        ) {
+        const message =
+          user && job.payload
+            ? await notificationMail(user, decryptPayload(job.payload, deps.config.mailKey), deps)
+            : null;
+        if (!message) {
           await jobs.updateOne(match, {
             $set: { status: 'expired' },
             $unset: { payload: '', leaseUntil: '' },
