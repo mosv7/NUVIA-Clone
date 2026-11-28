@@ -199,18 +199,23 @@ export async function scheduleNotificationDigests(deps) {
   for (const user of users) {
     const zone = user.preferences?.zone || 'UTC';
     if (!localTimes.has(zone)) {
-      localTimes.set(
-        zone,
-        new Intl.DateTimeFormat('en', {
-          timeZone: zone,
-          hour: 'numeric',
-          hourCycle: 'h23',
-          weekday: 'short',
-        }).formatToParts(now),
-      );
+      try {
+        localTimes.set(
+          zone,
+          new Intl.DateTimeFormat('en', {
+            timeZone: zone,
+            hour: 'numeric',
+            hourCycle: 'h23',
+            weekday: 'short',
+          }).formatToParts(now),
+        );
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        localTimes.set(zone, null);
+      }
     }
     const parts = localTimes.get(zone);
-    if (Number(parts.find((p) => p.type === 'hour').value) !== 9) continue;
+    if (!parts || Number(parts.find((p) => p.type === 'hour').value) !== 9) continue;
     const weekly = user.notificationDelivery === 'Weekly digest';
     if (weekly && parts.find((p) => p.type === 'weekday').value !== 'Mon') continue;
     if (

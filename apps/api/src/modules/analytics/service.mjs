@@ -55,7 +55,8 @@ export function aggregateResponses(responses, timezone = 'Africa/Cairo', interva
     comparisons = new Map(),
     segmentGroups = new Map();
   for (const r of responses) {
-    const label = r.analysis?.sentiment?.label;
+    const storedLabel = r.analysis?.sentiment?.label;
+    const label = Object.hasOwn(weights, storedLabel) ? storedLabel : null;
     if (label) sentiments[label] = (sentiments[label] || 0) + 1;
     if (r.analysisStatus === 'succeeded') analyzedResponses++;
     const p = period(r.createdAt, formatter, interval);
@@ -100,6 +101,7 @@ export function aggregateResponses(responses, timezone = 'Africa/Cairo', interva
     branch.totalResponses++;
     if (label) branch.sentimentDistribution[label] = (branch.sentimentDistribution[label] || 0) + 1;
     for (const mention of r.analysis?.aspects?.mentions || []) {
+      if (!Object.hasOwn(weights, mention?.label)) continue;
       for (const map of [aspects, bucket.aspects, branch.aspects]) {
         if (!map.has(mention.aspect)) map.set(mention.aspect, { sum: 0, count: 0 });
         const totals = map.get(mention.aspect);

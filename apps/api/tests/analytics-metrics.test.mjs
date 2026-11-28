@@ -2,6 +2,28 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { aggregateResponses } from '../src/modules/analytics/service.mjs';
 
+test('legacy unrecognized labels contribute no score and leave valid mentions intact', () => {
+  const metrics = aggregateResponses([
+    {
+      createdAt: new Date('2026-10-26T12:00:00Z'),
+      branchId: 'branch',
+      analysis: {
+        sentiment: { label: 'unknown' },
+        aspects: {
+          mentions: [
+            { aspect: 'service', label: 'positive' },
+            { aspect: 'service', label: 'unexpected' },
+          ],
+        },
+      },
+    },
+  ]);
+  assert.deepEqual(metrics.sentimentDistribution, {});
+  assert.equal(metrics.aspectScores[0].score, 10);
+  assert.equal(metrics.aspectScores[0].mentions, 1);
+  assert.equal(metrics.totalResponses, 1);
+});
+
 test('analytics derives customer satisfaction only from valid saved five-point rating answers', () => {
   const base = {
     createdAt: new Date('2026-10-26T10:00:00Z'),

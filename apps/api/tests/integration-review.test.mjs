@@ -512,7 +512,7 @@ test('report and assistant evidence preserve cohort totals, ordering and samplin
       workspaceId,
       branchId,
       createdAt: new Date(Date.UTC(2025, 0, 1) + index),
-      text: index === 0 ? '' : index === 204 ? 'A'.repeat(11000) : 'Visit ' + index,
+      text: index === 0 ? '' : index === 204 ? 'A'.repeat(9999) + '🙂' : 'Visit ' + index,
       questions: [{ id: ratingId, type: 'rating', ratingMax: 10, label: 'private question' }],
       answers: [
         { questionId: ratingId, value: 9 },
@@ -542,7 +542,7 @@ test('report and assistant evidence preserve cohort totals, ordering and samplin
     assert.deepEqual(assistant.evidence, report.evidence);
     assert.deepEqual(assistant.responses, []);
     assert.equal(report.evidence[0].id, rows[204]._id);
-    assert.equal(report.evidence[0].text.length, 10000);
+    assert.equal(report.evidence[0].text, 'A'.repeat(9999));
     assert.equal(report.evidence.at(-1).id, rows[5]._id);
     assert.deepEqual(report.responses[0].answers, [{ questionId: ratingId, value: 9 }]);
     assert.deepEqual(report.responses[0].analysis, { sentiment: { label: 'positive' } });

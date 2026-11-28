@@ -2,6 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { filterQuery } from '../feedback/service.mjs';
 import { aggregateResponses, datasetVersionFields, metricFields } from '../analytics/service.mjs';
 import { queueClusterSummaries } from './summaries.mjs';
+import { evidencePrefix } from './evidence-text.mjs';
 export const VECTOR_PARAMETERS_BUDGET_BYTES = 120000;
 
 function pythonNumberSizeUpperBound(value) {
@@ -98,7 +99,8 @@ export function buildClusteringSample(responses, { useEmbeddings = true } = {}) 
       ? response.analysis?.embeddings?.vectors?.find((value) => value.id === response._id)
       : null;
     if (vector && vectors.length && vector.values.length !== vectors[0].values.length) continue;
-    const text = response.text.slice(0, Math.min(10000, remaining));
+    const text = evidencePrefix(response.text, remaining);
+    if (!text) break;
     selected.push(response);
     evidence.push({ id: response._id, text });
     if (vector) vectors.push(vector);

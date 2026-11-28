@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { evidencePrefix } from '../analysis/evidence-text.mjs';
 import { ApiError } from '../../middleware/errors.mjs';
 import { filterQuery } from '../feedback/service.mjs';
 import { aggregateResponses, metricFields } from '../analytics/service.mjs';
@@ -69,7 +70,8 @@ export async function evidenceSnapshot(filters, access, deps, { includeMetrics =
       shortened = false;
     for (const response of candidates) {
       if (!remaining) break;
-      const text = response.text.slice(0, Math.min(10000, remaining));
+      const text = evidencePrefix(response.text, remaining);
+      if (!text) break;
       shortened ||= text.length < response.text.length;
       remaining -= text.length;
       evidence.push({

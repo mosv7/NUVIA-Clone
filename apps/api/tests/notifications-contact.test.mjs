@@ -45,6 +45,7 @@ test('digest batches reach recipients beyond the first thousand eligible users',
     const users = Array.from({ length: 1001 }, (_, i) => ({
       _id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
       email: `digest-${i}@example.test`,
+      preferences: { zone: i === 0 ? 'Obsolete/Zone' : 'UTC' },
       verifiedAt: now,
       notificationLastDigestAt: i < 1000 ? now : null,
     }));

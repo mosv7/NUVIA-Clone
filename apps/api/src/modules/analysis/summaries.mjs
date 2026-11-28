@@ -1,4 +1,5 @@
 import { randomUUID, createHash } from 'node:crypto';
+import { evidencePrefix } from './evidence-text.mjs';
 
 // A numeric clustering label identifies membership only. Semantic text is a separate,
 // authorized generative result with its own unavailable state and immutable provenance.
@@ -13,7 +14,8 @@ export async function queueClusterSummaries(parent, deps, session) {
     for (const id of ids) {
       if (!cluster.memberIds.includes(id) || !source.has(id)) continue;
       if (evidence.length >= 30 || remaining <= 0) break;
-      const text = source.get(id).slice(0, Math.min(10000, remaining));
+      const text = evidencePrefix(source.get(id), remaining);
+      if (!text) break;
       shortened ||= text.length < source.get(id).length;
       evidence.push({ id, text });
       remaining -= text.length;
