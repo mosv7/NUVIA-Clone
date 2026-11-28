@@ -308,12 +308,21 @@ export default function WorkspacePages({ language, setLanguage, initialEmpty = f
     ),
     [historySurvey, setHistorySurvey] = useState(connected ? 'all' : 'Customer experience survey'),
     [historyDateOpen, setHistoryDateOpen] = useState(false);
-  const historyResource = useResource(
+  const historyBranchId =
     connected && page === 'branch-history'
+      ? new URLSearchParams(location.hash.split('?')[1]).get('id')
+      : null;
+  const historyBranch = historyBranchId
+    ? (branchResource.data?.branches || branchResource.data || []).find(
+        (branch) => branch.id === historyBranchId,
+      )
+    : null;
+  const historyResource = useResource(
+    historyBranch
       ? '/analytics' +
           queryString(
             {
-              branchId: new URLSearchParams(location.hash.split('?')[1]).get('id') || undefined,
+              branchId: historyBranch.id,
               from: historyStart || undefined,
               to: historyEnd || undefined,
               surveyId: historySurvey === 'all' ? undefined : historySurvey,
@@ -322,7 +331,7 @@ export default function WorkspacePages({ language, setLanguage, initialEmpty = f
           )
       : null,
   );
-  const historySurveys = useResource(connected && page === 'branch-history' ? '/surveys' : null);
+  const historySurveys = useResource(historyBranch ? '/surveys' : null);
   const [otherBusinesses, setOtherBusinesses] = useState([]);
   const [biz, setBiz] = useState(() =>
       connected
@@ -537,13 +546,10 @@ export default function WorkspacePages({ language, setLanguage, initialEmpty = f
     setBiz({ name: auth.workspace.businessName, industry: auth.workspace.industry });
   }, [connected, auth.workspace]);
   useEffect(() => {
-    if (!connected || !['branch-edit', 'branch-history'].includes(page)) return;
+    if (!connected || page !== 'branch-edit') return;
     const id = new URLSearchParams(location.hash.split('?')[1]).get('id');
     const current = branches.find((b) => b.id === id);
-    if (current)
-      setDraft((old) =>
-        page === 'branch-history' || old.id !== current.id ? { ...current } : old,
-      );
+    if (current) setDraft((old) => (old.id !== current.id ? { ...current } : old));
   }, [connected, page, branches]);
   const persistBusiness = async () => {
     if (!validate(['name', 'industry'])) return;
@@ -596,10 +602,10 @@ export default function WorkspacePages({ language, setLanguage, initialEmpty = f
     go('branches');
   };
   const restoreBranch = async () => {
-    if (!connected) return;
+    if (!historyBranch) return;
     const result = await branchMutation.run((signal) =>
       productApi.send(
-        '/workspaces/' + auth.workspace.id + '/branches/' + draft.id,
+        '/workspaces/' + auth.workspace.id + '/branches/' + historyBranch.id,
         { archived: false },
         'PATCH',
         signal,
@@ -1306,21 +1312,32 @@ export default function WorkspacePages({ language, setLanguage, initialEmpty = f
         </div>
       </>
     );
-  else if (page === 'branch-history')
+  else if (page === 'branch-history' && connected && !historyBranch)
+    content = heading(
+      historyBranchId && branchResource.loading
+        ? t('Branch information')
+        : L('Branch history unavailable', 'سجل الفرع غير متاح'),
+      '',
+      null,
+      ['Back to branches', 'branches'],
+    );
+  else if (page === 'branch-history') {
+    const branch = historyBranch || draft;
+    const archived = connected ? Boolean(branch.archivedAt) : branch.archived;
     content = (
       <>
         {heading(
-          draft.name || t('Branch information'),
+          branch.name || t('Branch information'),
           L(
             'Branch information and preserved historical analytics.',
             'بيانات الفرع والتحليلات السابقة المحفوظة.',
           ),
-          connected && draft.archived && auth.workspace?.role === 'owner'
+          connected && archived && auth.workspace?.role === 'owner'
             ? btn(L('Restore branch', 'استعادة الفرع'), restoreBranch, true)
             : null,
           ['Back to branches', 'branches'],
         )}
-        {draft.archived && (
+        {archived && (
           <div className="info-strip">
             <I name="archive" />
             <div>
@@ -1406,7 +1423,7 @@ export default function WorkspacePages({ language, setLanguage, initialEmpty = f
         <div className="metrics">
           <Metric
             title={t('Responses')}
-            value={connected ? (historyResource.data?.totalResponses ?? '—') : draft.responses}
+            value={connected ? (historyResource.data?.totalResponses ?? '—') : branch.responses}
             detail={connected ? historyStart + ' – ' + historyEnd : '12 Sep–9 Oct 2026'}
           />
           <Metric
@@ -1420,7 +1437,7 @@ export default function WorkspacePages({ language, setLanguage, initialEmpty = f
                       100
                     ).toLocaleString(language, { maximumFractionDigits: 1 }) + '%'
                   : '—'
-                : draft.responses
+                : branch.responses
                   ? '77.9%'
                   : '—'
             }
@@ -1432,7 +1449,7 @@ export default function WorkspacePages({ language, setLanguage, initialEmpty = f
                 ? (historyResource.data?.aspectScores
                     ?.find((aspect) => /speed|wait|سرعة|انتظار/i.test(aspect.aspect))
                     ?.score?.toLocaleString(language, { maximumFractionDigits: 1 }) ?? '—')
-                : draft.responses
+                : branch.responses
                   ? '6.0 / 10'
                   : '—'
             }
@@ -1464,7 +1481,7 @@ export default function WorkspacePages({ language, setLanguage, initialEmpty = f
                   )}
                 </p>
               )
-            ) : draft.responses ? (
+            ) : branch.responses ? (
               [
                 ['Service', 'الخدمة', 8.3],
                 ['Price', 'السعر', 6.6],
@@ -1490,10 +1507,10 @@ export default function WorkspacePages({ language, setLanguage, initialEmpty = f
             <h2>{t('Branch information')}</h2>
             <dl>
               <dt>{t('Branch name')}</dt>
-              <dd>{draft.name}</dd>
+              <dd>{branch.name}</dd>
               <dt>{t('Location')}</dt>
               <dd>
-                {draft.address}, {draft.city}, {draft.country}
+                {branch.address}, {branch.city}, {branch.country}
               </dd>
               <dt>{t('Business')}</dt>
               <dd>{biz.name}</dd>
@@ -1502,7 +1519,7 @@ export default function WorkspacePages({ language, setLanguage, initialEmpty = f
         </div>
       </>
     );
-  else if (['settings', 'settings-personal'].includes(page))
+  } else if (['settings', 'settings-personal'].includes(page))
     content = (
       <>
         {heading(
