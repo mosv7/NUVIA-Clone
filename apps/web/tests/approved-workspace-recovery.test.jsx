@@ -1,3 +1,4 @@
+import { settleRouteImports } from './route-imports.js';
 import React from 'react';
 import { it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
@@ -56,6 +57,7 @@ it('offers only authorized existing businesses after the selected membership is 
   fireEvent.click(
     await screen.findByRole('button', { name: 'Open business: Remaining authorized business' }),
   );
+  await settleRouteImports();
   expect(await screen.findByRole('heading', { name: 'Overview' })).toBeVisible();
   expect(send).toHaveBeenCalledWith(
     '/workspaces/remaining-workspace/select',

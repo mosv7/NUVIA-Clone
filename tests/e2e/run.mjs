@@ -11,6 +11,7 @@ import { connectDatabase, ensureSchema } from '../../apps/api/src/shared/databas
 import { createApp } from '../../apps/api/src/app.mjs';
 import { runAccountScenario } from './accounts.spec.mjs';
 import { runAccountSettingsScenario } from './account-settings-browser.spec.mjs';
+import { checkLandingNavigation } from './landing-navigation.spec.mjs';
 const settingsScenario = process.argv.includes('--settings');
 let replica, connection, apiServer, frontend, browser;
 const mailDirectory = await mkdtemp(join(tmpdir(), 'nuvia-browser-mail-'));
@@ -68,6 +69,7 @@ try {
     settingsScenario ? 'test-results/account-settings' : 'test-results/accounts',
   );
   await mkdir(output, { recursive: true });
+  if (!settingsScenario) await checkLandingNavigation({ browser, origin, output });
   await (settingsScenario ? runAccountSettingsScenario : runAccountScenario)({
     browser,
     origin,

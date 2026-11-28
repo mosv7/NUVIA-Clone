@@ -28,11 +28,8 @@ export default function LandingPage({ language, setLanguage }) {
     [errors, setErrors] = useState({}),
     [sent, setSent] = useState(false),
     [busy, setBusy] = useState(false),
-    [selected, setSelected] = useState(null),
     [toast, setToast] = useState('');
-  const pageRef = useRef(null),
-    dialogRef = useRef(null),
-    previewRef = useRef(null);
+  const pageRef = useRef(null);
   useEffect(() => {
     if (!window.IntersectionObserver) return;
     const observer = new IntersectionObserver(
@@ -47,18 +44,6 @@ export default function LandingPage({ language, setLanguage }) {
       { threshold: window.matchMedia('(max-width:700px)').matches ? 0.18 : 0.08 },
     );
     pageRef.current.querySelectorAll('.reveal').forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
-  }, [language]);
-  useEffect(() => {
-    if (selected !== null) dialogRef.current?.showModal();
-    else dialogRef.current?.close();
-  }, [selected]);
-  useEffect(() => {
-    if (!window.ResizeObserver) return;
-    const observer = new ResizeObserver(([entry]) =>
-      previewRef.current.style.setProperty('--dashboard-scale', entry.contentRect.width / 393.907),
-    );
-    observer.observe(previewRef.current);
     return () => observer.disconnect();
   }, [language]);
   useEffect(() => {
@@ -146,18 +131,18 @@ export default function LandingPage({ language, setLanguage }) {
       className={`landing motion-preview motion-production motion-variant-${variant}`}
       ref={pageRef}
     >
+      <header className="landing-nav">
+        {brand()}
+        <nav aria-label={language === 'ar' ? 'التنقل الرئيسي' : 'Main navigation'}>
+          <button onClick={() => scroll('platform')}>{c.platform}</button>
+          <button onClick={() => scroll('how-it-works')}>{c.how}</button>
+          <button onClick={() => scroll('language-intelligence')}>{c.languages}</button>
+        </nav>
+        <a className="landing-signin" href="#/login">
+          {c.signIn}
+        </a>
+      </header>
       <div className="landing-top">
-        <header className="landing-nav">
-          {brand()}
-          <nav aria-label={language === 'ar' ? 'التنقل الرئيسي' : 'Main navigation'}>
-            <button onClick={() => scroll('platform')}>{c.platform}</button>
-            <button onClick={() => scroll('how-it-works')}>{c.how}</button>
-            <button onClick={() => scroll('language-intelligence')}>{c.languages}</button>
-          </nav>
-          <a className="landing-signin" href="#/login">
-            {c.signIn}
-          </a>
-        </header>
         <section className="landing-hero landing-wrap">
           <div className="hero-copy">
             <p className="section-label hero-label">
@@ -178,7 +163,7 @@ export default function LandingPage({ language, setLanguage }) {
               <img src={icon('imgIcon11')} alt="" />
             </button>
           </div>
-          <div className="hero-dashboard" ref={previewRef} role="group" aria-label={c.previewLabel}>
+          <div className="hero-dashboard" role="group" aria-label={c.previewLabel}>
             <IntelligenceMotion language={language} variant={variant} />
           </div>
           <button
@@ -364,34 +349,6 @@ export default function LandingPage({ language, setLanguage }) {
           </button>
         </div>
       )}
-      <dialog
-        ref={dialogRef}
-        className="feature-dialog"
-        onCancel={() => setSelected(null)}
-        onClose={() => setSelected(null)}
-      >
-        {selected !== null && (
-          <>
-            <button className="dialog-close" onClick={() => setSelected(null)} aria-label={c.close}>
-              ×
-            </button>
-            <span className="feature-icon">
-              <img src={icon(c.features[selected][2])} alt="" />
-            </span>
-            <h2>{c.features[selected][0]}</h2>
-            <p>{c.features[selected][1]}</p>
-            <button
-              className="primary"
-              onClick={() => {
-                setSelected(null);
-                scroll('book-demo');
-              }}
-            >
-              {c.book}
-            </button>
-          </>
-        )}
-      </dialog>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { settleRouteImports } from './route-imports.js';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -5,15 +6,16 @@ import { describe, expect, it, vi } from 'vitest';
 import App from '../src/app/App.jsx';
 import * as auth from '../src/features/auth/api.js';
 
-function openRoute(route) {
+async function openRoute(route) {
   history.replaceState(null, '', '/preview/#/' + route);
   render(<App />);
+  await settleRouteImports();
 }
 
 describe('bilingual frontend flows', () => {
   it('updates the browser title when the route and interface language change', async () => {
     const user = userEvent.setup();
-    openRoute('login');
+    await openRoute('login');
     await waitFor(() => expect(document.title).toBe('NUVIA — Sign in · Design preview'));
     await user.click(screen.getByRole('button', { name: 'Language / اللغة' }));
     await user.click(screen.getByRole('option', { name: /العربية/ }));
@@ -26,7 +28,7 @@ describe('bilingual frontend flows', () => {
 
   it('switches the landing page to Arabic and persists the language preference', async () => {
     const user = userEvent.setup();
-    openRoute('landing');
+    await openRoute('landing');
     await user.click(screen.getByRole('button', { name: 'Language / اللغة' }));
     await user.click(screen.getByRole('option', { name: /العربية/ }));
     expect(document.documentElement).toHaveAttribute('dir', 'rtl');
@@ -37,7 +39,7 @@ describe('bilingual frontend flows', () => {
 
   it('blocks invalid signup and never persists a password', async () => {
     const user = userEvent.setup();
-    openRoute('signup');
+    await openRoute('signup');
     await user.click(screen.getByRole('button', { name: 'Create account', exact: true }));
     expect(screen.getAllByText('This field is required.').length).toBeGreaterThan(0);
     await user.type(screen.getByLabelText('Full name'), 'Demo owner');
@@ -51,7 +53,7 @@ describe('bilingual frontend flows', () => {
 
   it('requires business details and a primary branch, then carries them to the final step', async () => {
     const user = userEvent.setup();
-    openRoute('business-information');
+    await openRoute('business-information');
     await user.click(screen.getByRole('button', { name: 'Continue', exact: true }));
     expect(screen.getByText('Enter your business name to continue.')).toBeVisible();
     expect(screen.getByText('Enter an industry to continue.')).toBeVisible();
@@ -75,7 +77,7 @@ describe('bilingual frontend flows', () => {
 
   it('shows the demo response after valid signup without creating a session', async () => {
     const user = userEvent.setup();
-    openRoute('signup');
+    await openRoute('signup');
     await user.type(screen.getByLabelText('Full name'), 'Demo owner');
     await user.type(screen.getByLabelText('Work email'), 'demo@example.com');
     await user.type(screen.getByLabelText('Password', { exact: true }), 'Synthetic123');
@@ -90,7 +92,7 @@ describe('bilingual frontend flows', () => {
 
   it('supports keyboard focus and password visibility without losing typed text', async () => {
     const user = userEvent.setup();
-    openRoute('login');
+    await openRoute('login');
     const password = screen.getByLabelText('Password', { exact: true });
     await user.click(password);
     await user.type(password, 'Synthetic123');
@@ -120,7 +122,7 @@ it('ignores a pending login response after navigating to signup, including its b
           finishSignup = resolve;
         }),
     );
-  openRoute('login');
+  await openRoute('login');
   fireEvent.change(screen.getByLabelText('Work email'), { target: { value: 'demo@example.com' } });
   fireEvent.change(screen.getByLabelText('Password', { exact: true }), {
     target: { value: 'Synthetic123' },
@@ -155,15 +157,15 @@ it('ignores a pending login response after navigating to signup, including its b
   expect(JSON.stringify({ ...localStorage })).not.toContain('Synthetic123');
 });
 
-it('uses the Arabic return direction on password recovery screens', () => {
+it('uses the Arabic return direction on password recovery screens', async () => {
   localStorage.setItem('nuvia-language', 'ar');
-  openRoute('forgot');
+  await openRoute('forgot');
   const back = screen.getByRole('link', { name: 'العودة إلى تسجيل الدخول' });
   expect(back.querySelector('[aria-hidden=true]')).toHaveTextContent('→');
 });
-it('uses Arabic numerals and complete Arabic labels in business onboarding', () => {
+it('uses Arabic numerals and complete Arabic labels in business onboarding', async () => {
   localStorage.setItem('nuvia-language', 'ar');
-  openRoute('business-information');
+  await openRoute('business-information');
   expect(screen.getByText('الخطوة ١ من ٣')).toBeVisible();
   expect(
     screen.getByLabelText('خطوات الإعداد').querySelector('.progress-marker'),
@@ -171,8 +173,8 @@ it('uses Arabic numerals and complete Arabic labels in business onboarding', () 
   expect(screen.getByRole('button', { name: 'Language / اللغة' })).toHaveTextContent('AR');
 });
 
-it('shows first-time Overview guidance without populated analytics', () => {
-  openRoute('dashboard-empty');
+it('shows first-time Overview guidance without populated analytics', async () => {
+  await openRoute('dashboard-empty');
   expect(screen.getByRole('heading', { name: 'No responses yet' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Create Your First Survey' })).toBeVisible();
   expect(screen.queryByText('Total responses', { exact: true })).not.toBeInTheDocument();
@@ -182,7 +184,7 @@ it('shows first-time Overview guidance without populated analytics', () => {
 
 it('keeps Overview layout when selecting a branch and updates the sample totals', async () => {
   const user = userEvent.setup();
-  openRoute('dashboard');
+  await openRoute('dashboard');
   await user.click(screen.getByRole('button', { name: 'Branch', exact: true }));
   await user.click(screen.getByRole('option', { name: /Cairo/ }));
   expect(screen.getByText('421', { exact: true })).toBeVisible();

@@ -1,3 +1,4 @@
+import { settleRouteImports } from './route-imports.js';
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { it, expect, vi } from 'vitest';
@@ -49,6 +50,7 @@ it('opens the connected overview after finishing saved onboarding instead of a p
   history.replaceState(null, '', '/#/get-started');
   render(<App />);
   fireEvent.click(await screen.findByRole('button', { name: 'Get Started', exact: true }));
+  await settleRouteImports();
   expect(await screen.findByRole('heading', { name: 'Overview' })).toBeVisible();
   expect(location.hash).toBe('#/dashboard');
 });

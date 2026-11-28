@@ -1,13 +1,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const dist = path.join(root, 'dist');
 const output = path.resolve(root, '../..', 'previews');
-const html = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
-const jsPath = html.match(/src="\/([^\"]+\.js)"/)[1];
-const cssPath = html.match(/href="\/([^\"]+\.css)"/)[1];
+// file:// previews must work without a server to resolve modules, CSS or fonts.
+const bundle = await build({
+  root,
+  configLoader: 'runner',
+  build: {
+    write: false,
+    cssCodeSplit: false,
+    modulePreload: false,
+    assetsInlineLimit: () => true,
+    rollupOptions: { output: { inlineDynamicImports: true } },
+  },
+});
+const chunks = bundle.output.filter((item) => item.type === 'chunk');
+const styles = bundle.output.filter(
+  (item) => item.type === 'asset' && item.fileName.endsWith('.css'),
+);
+if (chunks.length !== 1 || styles.length !== 1)
+  throw new Error('Standalone preview requires one JavaScript bundle and one stylesheet.');
 const mime = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
@@ -34,14 +49,11 @@ function visit(dir) {
 }
 
 visit(path.join(root, 'public/assets'));
-const css = fs
-  .readFileSync(path.join(dist, cssPath), 'utf8')
-  .replace(/url\(([^)]+)\)/g, (match, value) => {
-    const target = value.replace(/^['"]|['"]$/g, '');
-    const file = path.join(dist, target.replace(/^\//, ''));
-    return fs.existsSync(file) ? `url("${data(file)}")` : match;
-  });
-const js = fs.readFileSync(path.join(dist, jsPath), 'utf8').replace(/<\/script/gi, '<\\/script');
+const css = styles[0].source.replace(/url\(([^)]+)\)/g, (match, value) => {
+  const target = value.replace(/^['"]|['"]$/g, '');
+  return assetMap[target] ? `url("${assetMap[target]}")` : match;
+});
+const js = chunks[0].code.replace(/<\/script/gi, '<\\/script');
 fs.mkdirSync(output, { recursive: true });
 
 for (const [file, route, title] of [

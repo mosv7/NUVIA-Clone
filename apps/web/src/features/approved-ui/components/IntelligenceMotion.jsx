@@ -209,7 +209,11 @@ function ReferenceScene({ language }) {
   useEffect(() => {
     const media = matchMedia('(prefers-reduced-motion: reduce)');
     const timer = setInterval(() => {
-      if (!media.matches && !document.hidden && !sceneRef.current?.closest('.motion-paused'))
+      if (
+        !media.matches &&
+        !document.hidden &&
+        !sceneRef.current?.closest('.motion-paused, .offscreen')
+      )
         setFrame((value) => (value + 1) % 4);
     }, 3200);
     return () => clearInterval(timer);
@@ -599,16 +603,18 @@ export default function IntelligenceMotion({ language, variant }) {
     };
     node.addEventListener('pointermove', move);
     node.addEventListener('pointerleave', reset);
-    const observer = new IntersectionObserver(
-      ([entry]) => node.classList.toggle('offscreen', !entry.isIntersecting),
-      { rootMargin: '80px' },
-    );
-    observer.observe(node);
+    const observer =
+      window.IntersectionObserver &&
+      new IntersectionObserver(
+        ([entry]) => node.classList.toggle('offscreen', !entry.isIntersecting),
+        { rootMargin: '80px' },
+      );
+    observer?.observe(node);
     return () => {
       cancelAnimationFrame(frame);
       node.removeEventListener('pointermove', move);
       node.removeEventListener('pointerleave', reset);
-      observer.disconnect();
+      observer?.disconnect();
     };
   }, []);
   return (

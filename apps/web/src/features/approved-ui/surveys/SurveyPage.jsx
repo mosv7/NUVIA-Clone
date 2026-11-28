@@ -4,7 +4,7 @@ import { useRouteState } from '../product/navigation.js';
 import { surveyBranches, matchesSurveyFilters } from './survey-branch-filter.js';
 import Results from './Results.jsx';
 import PreviewRating from './PreviewRating.jsx';
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
 import { ProductProvider } from '../product/ProductContext.jsx';
 import FeedbackShell from '../product/FeedbackShell.jsx';
 import useWorkspaceScale from '../product/useWorkspaceScale.js';
@@ -99,7 +99,7 @@ function PreviewSurveyPage({ page, language, setLanguage }) {
       const saved = localStorage.getItem('survey-editor-language');
       return enabled.includes(saved) ? saved : enabled[0];
     });
-  const tr = (t) => (language === 'ar' ? (arabic[t] ?? t) : t);
+  const tr = useCallback((t) => (language === 'ar' ? (arabic[t] ?? t) : t), [language]);
   const [startingPoint, setStartingPoint] = useState(
     () => localStorage.getItem('nuvia-survey-starting-point') || 'customer',
   );
@@ -141,12 +141,15 @@ function PreviewSurveyPage({ page, language, setLanguage }) {
   };
   useEffect(() => {
     const saved = sessionStorage.getItem('survey-after-save');
-    setNotice(saved ? tr(saved) : '');
+    setNotice(saved || '');
     sessionStorage.removeItem('survey-after-save');
     setSelected(new Set());
     if (!['questions', 'choices', 'edit'].includes(kind)) window.scrollTo(0, 0);
-    if (saved) setTimeout(() => setNotice(''), 3500);
-  }, [page]);
+    if (saved) {
+      const timer = setTimeout(() => setNotice(''), 3500);
+      return () => clearTimeout(timer);
+    }
+  }, [kind]);
   useEffect(() => {
     const id = pendingAddedQuestion.current;
     if (id !== activeQuestion) return;
@@ -162,7 +165,7 @@ function PreviewSurveyPage({ page, language, setLanguage }) {
     }
   }, [question, page, activeQuestion]);
   const message = (t) => {
-    setNotice(tr(t));
+    setNotice(t);
     setTimeout(() => setNotice(''), 3500);
   };
   useEffect(() => {
@@ -227,7 +230,7 @@ function PreviewSurveyPage({ page, language, setLanguage }) {
       window.removeEventListener('survey-list-change', refresh);
       clearTimeout(timer);
     };
-  }, [page, language, filter, branchFilter]);
+  }, [page, language, filter, branchFilter, tr]);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText('https://nuvia.link/bloom-feedback');
@@ -589,7 +592,7 @@ function PreviewSurveyPage({ page, language, setLanguage }) {
         </FeedbackShell>
         {notice && (
           <div className="survey-toast" role="status">
-            {notice}
+            {tr(notice)}
           </div>
         )}
         {preview && (

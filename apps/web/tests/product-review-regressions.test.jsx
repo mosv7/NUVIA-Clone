@@ -1,3 +1,4 @@
+import { settleRouteImports } from './route-imports.js';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { it, expect, vi, beforeEach } from 'vitest';
@@ -48,6 +49,7 @@ it('hands committed header searches across the protected route remount and clear
     return Promise.resolve({ jobs: [] });
   });
   render(<App />);
+  await settleRouteImports();
   await screen.findByRole('heading', { name: 'AI Reports' });
   fireEvent.change(screen.getByRole('combobox', { name: 'Search across pages' }), {
     target: { value: 'match' },
@@ -55,6 +57,7 @@ it('hands committed header searches across the protected route remount and clear
   fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search across pages' }), {
     key: 'Enter',
   });
+  await settleRouteImports();
   expect(await screen.findByText('Matched saved feedback', { exact: true })).toBeVisible();
   expect(screen.getByRole('combobox', { name: 'Search across pages' })).toHaveValue('match');
   fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
@@ -74,6 +77,7 @@ it('retains a saved wizard draft and later edits across a language change after 
     return Promise.resolve({ survey: persisted });
   });
   render(<App />);
+  await settleRouteImports();
   fireEvent.change(await screen.findByLabelText('Survey title'), {
     target: { value: 'Saved title' },
   });
@@ -115,6 +119,7 @@ it.each([
     ),
   );
   render(<App />);
+  await settleRouteImports();
   const field = await screen.findByLabelText(english);
   await waitFor(() => expect(field).toBeEnabled());
   fireEvent.change(field, { target: { value: 'Unsaved customer question' } });
@@ -206,6 +211,7 @@ it('returns to page one when feedback search changes after paging', async () => 
     });
   });
   render(<App />);
+  await settleRouteImports();
   await screen.findByText('First page response', { exact: true });
   fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
   await screen.findByText('Second page response', { exact: true });
@@ -379,6 +385,7 @@ it('continues a fresh invitation through signup, verification and login without 
   });
   history.replaceState(null, '', '/#/team/accept?token=' + inviteToken);
   render(<App />);
+  await settleRouteImports();
   const navigate = async (hash) => {
     await act(async () => {
       location.hash = hash;
@@ -447,6 +454,7 @@ it('resumes a saved invitation after a new-tab login and allows explicit cancell
   });
   history.replaceState(null, '', '/#/login');
   render(<App />);
+  await settleRouteImports();
   fireEvent.change(await screen.findByLabelText('Work email'), {
     target: { value: 'invitee@example.test' },
   });

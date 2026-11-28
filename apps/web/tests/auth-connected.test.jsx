@@ -1,3 +1,4 @@
+import { settleRouteImports } from './route-imports.js';
 import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { it, expect, vi, beforeEach } from 'vitest';
@@ -130,7 +131,7 @@ it('preview verification never bootstraps sessions or sends real verification re
   const resend = vi.spyOn(authApi, 'resend').mockResolvedValue({ status: 'accepted' });
   history.replaceState(null, '', '/preview/#/verify-email');
   render(<App />);
-  await act(async () => {});
+  await settleRouteImports();
   fireEvent.click(screen.getByRole('button', { name: 'Change', exact: true }));
   fireEvent.change(screen.getByLabelText('Email address'), {
     target: { value: 'owner@example.test' },
