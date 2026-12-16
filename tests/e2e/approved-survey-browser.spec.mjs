@@ -321,6 +321,12 @@ export async function runProductBrowserScenario({ browser, origin, deps, output,
     await page.locator('.product-page').waitFor();
     await page.getByText('بانتظار النموذج', { exact: true }).first().waitFor();
     await shot(page, 'feedback-narrow-ar');
+    await page.getByRole('button', { name: 'الإشعارات', exact: true }).click();
+    await page.getByText('رأي جديد من عميل', { exact: true }).first().waitFor();
+    await page.getByRole('button', { name: 'عرض الكل', exact: true }).click();
+    await page.waitForURL('**/#/notifications');
+    await page.getByText('رأي جديد من عميل', { exact: true }).first().waitFor();
+    await shot(page, 'notifications-narrow-ar');
     await page.goto(origin + '/#/analytics-sentiment');
     await page.locator('.product-page').waitFor();
     await shot(page, 'analytics-narrow-ar');
