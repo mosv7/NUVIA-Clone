@@ -101,6 +101,10 @@ jobs:
       MAIL_ENCRYPTION_KEY: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     steps:
       - uses: actions/checkout@v4
+      - name: Use an isolated Docker client for public images
+        run: |
+          config_dir="$(mktemp -d "$RUNNER_TEMP/nuvia-docker.XXXXXX")"
+          echo "DOCKER_CONFIG=$config_dir" >> "$GITHUB_ENV"
       - run: docker compose --profile ai config --quiet
       - run: docker compose --profile ai up --build -d
       - name: Check same-origin API, web and scaffold health
