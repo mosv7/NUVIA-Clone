@@ -1,5 +1,16 @@
 import { queryString } from '../../product/product-state.js';
 
+export function feedbackAnalysisLabel(status, language) {
+  const labels = {
+    waiting_for_model: ['Waiting for model', 'بانتظار النموذج'],
+    failed: ['Analysis failed', 'تعذّر التحليل'],
+    partial: ['Partially analyzed', 'تحليل جزئي'],
+    succeeded: ['Complete', 'مكتمل'],
+    running: ['Analyzing', 'جارٍ التحليل'],
+  };
+  return (labels[status] || ['Pending', 'قيد الانتظار'])[language === 'ar' ? 1 : 0];
+}
+
 export function feedbackRow(response, language = 'en', timezone) {
   const date = new Date(response.createdAt);
   const label = response.analysis?.sentiment?.label;
@@ -17,7 +28,7 @@ export function feedbackRow(response, language = 'en', timezone) {
         .join('\n'),
     sentiment: label
       ? label[0].toUpperCase() + label.slice(1)
-      : response.analysisStatus || 'Pending',
+      : feedbackAnalysisLabel(response.analysisStatus, language),
     language:
       { ar: 'Arabic', en: 'English', mixed: 'Mixed', unknown: 'Unknown' }[response.language] ||
       'Unknown',

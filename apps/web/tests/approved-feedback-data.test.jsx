@@ -27,7 +27,9 @@ describe('approved feedback data boundary', () => {
       language: 'ar',
     });
     expect(row.id).toBe('saved-uuid');
-    expect(row.sentiment).toBe('waiting_for_model');
+    expect(row.analysisStatus).toBe('waiting_for_model');
+    expect(row.sentiment).toBe('Waiting for model');
+    expect(feedbackRow(row, 'ar').sentiment).toBe('بانتظار النموذج');
     expect(row.aspects).toEqual([]);
     expect(row.language).toBe('Arabic');
   });

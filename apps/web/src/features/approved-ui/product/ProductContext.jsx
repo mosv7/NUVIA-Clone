@@ -5,7 +5,7 @@ import { routeForAction } from './navigation.js';
 import HeaderMenus from './HeaderMenus.jsx';
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import arabic from './ar.json';
-import { arabicUiNumbers } from './number-format.js';
+import { arabicUiNumbers, savedResponseCount } from './number-format.js';
 import { useAuth } from '../../../app/providers/AuthProvider.jsx';
 import { productApi } from '../../product/api.js';
 import { useResource, useMutation } from '../../product/useResource.js';
@@ -106,7 +106,7 @@ export function ProductProvider({
         'Growth plan':
           billing.data?.plan?.name || (language === 'ar' ? 'الخطة المجانية' : 'Free plan'),
         '1,248 / 5,000 responses': billing.data?.usage
-          ? `${formatNumber(billing.data.usage.responses)} ${language === 'ar' ? 'رد محفوظ' : 'saved responses'}`
+          ? savedResponseCount(billing.data.usage.responses, language)
           : '—',
       };
       if (text in saved) return saved[text];

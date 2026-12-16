@@ -1,4 +1,5 @@
 import React from 'react';
+import { savedResponseCount } from '../product/number-format.js';
 import { useResource, useMutation } from '../../product/useResource.js';
 import { productApi } from '../../product/api.js';
 export default function SubscriptionPage({ language }) {
@@ -28,9 +29,7 @@ export default function SubscriptionPage({ language }) {
         <>
           <div className="card">
             <h2>{data.plan.name}</h2>
-            <p>
-              {data.usage.responses} {ar ? 'رد محفوظ' : 'saved responses'}
-            </p>
+            <p>{savedResponseCount(data.usage.responses, language)}</p>
             <p>{data.subscription?.status || (ar ? 'الخطة المجانية' : 'Free plan')}</p>
             {!data.configured && (
               <p role="status">

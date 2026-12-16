@@ -21,3 +21,8 @@ export function arabicUiNumbers(value) {
     })
     .join('');
 }
+
+export function savedResponseCount(count, language) {
+  if (language === 'ar') return `عدد الردود المحفوظة ${arabicUiNumbers(count)}`;
+  return `${count} saved ${count === 1 ? 'response' : 'responses'}`;
+}
