@@ -47,8 +47,8 @@ try {
       host: '127.0.0.1',
       hmr: false,
       watch: null,
-      port: settingsScenario ? 0 : 5188,
-      strictPort: true,
+      port: 5188,
+      strictPort: false,
       proxy: { '/api': `http://127.0.0.1:${apiServer.address().port}` },
     },
   });

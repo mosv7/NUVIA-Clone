@@ -27,6 +27,7 @@
     "test:web": "pnpm --filter @nuvia/web test",
     "test:backend": "pnpm --filter @nuvia/api test",
     "test:backend:unit": "pnpm --filter @nuvia/api test:unit",
+    "test:e2e:settings": "node tests/e2e/run.mjs --settings",
     "test:e2e:accounts": "node tests/e2e/run.mjs",
     "test:e2e:product": "node tests/e2e/product-api.mjs",
     "test:e2e:product:browser": "node tests/e2e/run-product-browser.mjs",

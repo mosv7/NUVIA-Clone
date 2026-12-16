@@ -59,6 +59,7 @@ jobs:
           echo "Playwright install failed after 3 attempts"
           exit 1
       - run: pnpm test:e2e:accounts
+      - run: pnpm test:e2e:settings
       - run: pnpm test:e2e:invitations
       - run: pnpm test:e2e:product:browser
       - run: node tests/e2e/run-approved-survey-browser.mjs
