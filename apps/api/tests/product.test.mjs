@@ -905,6 +905,10 @@ test('analysis worker processes real builtins, persists provenance, rejects inva
     assert.equal(job.attempts, 2);
     assert.equal(job.provenance.length, 1);
     assert.equal(job.provenance[0].modelVersion, 'model-v1');
+    const exported = await owner.get('/feedback/export');
+    assert.ok(
+      exported.text.trimEnd().endsWith('"model-v1","pipeline-v1","model-v1","pipeline-v1"'),
+    );
     const counts = (await owner.get('/analytics')).body;
     assert.equal(counts.analyzedResponses, 1);
     assert.deepEqual(counts.sentimentDistribution, { positive: 1 });

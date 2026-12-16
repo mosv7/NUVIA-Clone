@@ -53,6 +53,10 @@ Responses and analysis jobs commit in one transaction. `(linkId,idempotencyKey)`
 
 ## Feedback, analytics and exports
 
+Feedback CSV appends sentimentModelVersion, sentimentPipelineVersion,
+aspectsModelVersion and aspectsPipelineVersion from the saved response.
+Missing values stay blank. These identify the original analysis and do not certify accuracy.
+
 | Method | Path               | Result                                                                                                                                                                 |
 | ------ | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/feedback`        | `{responses,total,page,pageSize}`; page size 1–100, default 25                                                                                                         |
