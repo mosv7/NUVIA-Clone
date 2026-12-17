@@ -109,6 +109,11 @@ test('Gemini clusters the full authorized text sample even when vectors are miss
   assert.equal(saved.status, 'waiting_for_model');
   assert.equal(saved.error, 'insufficient_evidence');
   assert.equal(calls.length, 0);
+  saved.input.evidence = original.input.textClusteringSample.evidence;
+  await runJob(job, deps);
+  assert.equal(saved.status, 'succeeded');
+  assert.equal(calls.length, 1);
+  assert.equal('vectors' in calls.pop().parameters, false);
   saved = original;
   await runJob(job, deps);
   assert.equal(saved.status, 'succeeded');

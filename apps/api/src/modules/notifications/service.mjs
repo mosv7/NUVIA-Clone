@@ -128,7 +128,7 @@ export async function emitWorkspaceNotification(
   if (!workspace) return;
   const members =
     (Array.isArray(branchIds) && !branchIds.length) ||
-    (['reports', 'weekly'].includes(type) && !Array.isArray(branchIds))
+    (['reports', 'weekly'].includes(type) && !Array.isArray(branchIds) && !branchId)
       ? []
       : await deps.models.Membership.find({
           workspaceId,

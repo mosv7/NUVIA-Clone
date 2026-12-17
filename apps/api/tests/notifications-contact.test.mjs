@@ -11,6 +11,28 @@ import {
 } from '../src/modules/notifications/service.mjs';
 import { deliverPendingMail } from '../src/modules/mail/worker.mjs';
 
+test('single-branch report notices select only members assigned to that branch', async () => {
+  const queries = [];
+  const models = {
+    Workspace: { findById: () => ({ lean: async () => ({ ownerUserId: 'owner' }) }) },
+    Membership: {
+      find: (query) => {
+        queries.push(query);
+        return { lean: async () => [] };
+      },
+    },
+    User: { find: () => ({ lean: async () => [] }) },
+  };
+  for (const type of ['reports', 'weekly']) {
+    await emitWorkspaceNotification('workspace', { type, branchId: 'assigned' }, { models });
+    assert.deepEqual(queries.pop(), {
+      workspaceId: 'workspace',
+      revokedAt: null,
+      branchIds: 'assigned',
+    });
+  }
+});
+
 test('legacy notification jobs keep account security notices without disclosing old digest contents', async () => {
   const user = { locale: 'en' },
     deps = { config: { appOrigin: 'https://example.test' } };
