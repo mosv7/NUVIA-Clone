@@ -20,6 +20,26 @@ test('legacy notification jobs keep account security notices without disclosing 
   assert.match(security.text, /settings-security/);
   assert.ok(!security.text.includes(old.text));
 });
+test('report notifications without a branch scope only target the owner', async () => {
+  const recipients = [];
+  const models = {
+    Workspace: { findById: () => ({ lean: async () => ({ ownerUserId: 'owner' }) }) },
+    Membership: { find: () => ({ lean: async () => [{ userId: 'manager' }] }) },
+    User: {
+      find: (query) => {
+        recipients.push(query._id.$in);
+        return { lean: async () => [] };
+      },
+    },
+  };
+  for (const type of ['reports', 'weekly']) {
+    for (const branchIds of [undefined, null, []]) {
+      await emitWorkspaceNotification('workspace', { type, branchIds }, { models });
+      assert.deepEqual(recipients.pop(), ['owner']);
+    }
+  }
+});
+
 async function account(deps, email) {
   const http = createHttp(deps),
     password = 'Synthetic123!';

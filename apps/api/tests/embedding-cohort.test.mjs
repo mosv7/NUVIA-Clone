@@ -102,6 +102,14 @@ test('Gemini clusters the full authorized text sample even when vectors are miss
     { interval: 'day' },
     deps,
   );
+  const original = structuredClone(saved);
+  delete saved.input.textClusteringSample;
+  saved.input.evidence = original.input.textClusteringSample.evidence.slice(0, 5);
+  await runJob(job, deps);
+  assert.equal(saved.status, 'waiting_for_model');
+  assert.equal(saved.error, 'insufficient_evidence');
+  assert.equal(calls.length, 0);
+  saved = original;
   await runJob(job, deps);
   assert.equal(saved.status, 'succeeded');
   assert.deepEqual(

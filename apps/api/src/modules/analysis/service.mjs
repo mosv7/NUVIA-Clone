@@ -93,11 +93,11 @@ export async function runJob(job, deps, getCapabilities = () => readClusteringCa
     ? (await getCapabilities()).capabilities.find((entry) => entry.capability === 'clustering')
     : null;
   const textClustering = clusterCapability?.provider === 'gemini';
-  if (textClustering) {
+  if (textClustering && textClusteringSample) {
     input = {
       ...input,
       ...textClusteringSample,
-      parameters: { ...(textClusteringSample || input).parameters },
+      parameters: { ...textClusteringSample.parameters },
     };
     delete input.parameters.vectors;
     delete input.parameters.vectorBudgetBytes;
@@ -106,6 +106,9 @@ export async function runJob(job, deps, getCapabilities = () => readClusteringCa
   let result;
   if (clusterCapability?.reason === 'service_unavailable') {
     result = { status: 'failed', error: 'service_unavailable' };
+  } else if (textClustering && !textClusteringSample) {
+    // Legacy vector samples may omit authorized text. Retry after the exact dataset is rebuilt.
+    result = { status: 'unavailable', error: 'insufficient_evidence' };
   } else if (clustering && input.evidence.length < 5) {
     result = {
       status: 'unavailable',
