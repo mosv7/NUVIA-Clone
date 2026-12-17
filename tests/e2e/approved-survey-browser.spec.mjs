@@ -209,6 +209,7 @@ export async function runProductBrowserScenario({ browser, origin, deps, output,
     await page.getByText('Approved survey journey', { exact: true }).waitFor();
     assert.equal(await page.getByText('Customer experience survey', { exact: true }).count(), 0);
     assert.equal(await page.getByText('Quick satisfaction check', { exact: true }).count(), 0);
+    await page.getByText('1 saved response', { exact: true }).first().waitFor();
     await shot(page, 'survey-list-desktop-en');
     await page.bringToFront();
     await page
@@ -224,6 +225,25 @@ export async function runProductBrowserScenario({ browser, origin, deps, output,
       location.hash = '/feedbacks';
     });
     await page.getByRole('heading', { name: 'Feedbacks', exact: true }).waitFor();
+    await page.getByText('Waiting for model', { exact: true }).first().waitFor();
+    await shot(page, 'feedback-desktop-en');
+    for (const [option, code] of [
+      ['Mixed', 'mixed'],
+      ['Unknown', 'unknown'],
+    ]) {
+      await page.getByRole('button', { name: 'Language', exact: true }).click();
+      const filtered = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === '/api/v1/feedback' && url.searchParams.get('language') === code;
+      });
+      await page.getByRole('option', { name: option, exact: true }).click();
+      assert.equal((await filtered).status(), 200);
+      if (code === 'mixed')
+        await page.getByText('No responses match your filters', { exact: true }).waitFor();
+      else await page.getByText('Waiting for model', { exact: true }).first().waitFor();
+    }
+    await page.getByRole('button', { name: 'Language', exact: true }).click();
+    await page.getByRole('option', { name: 'All languages', exact: true }).click();
     // The first visit may reuse a fresh result or revalidate an older one.
     // Measure the subsequent navigation after either read has settled.
     await page.waitForLoadState('networkidle');
@@ -299,7 +319,14 @@ export async function runProductBrowserScenario({ browser, origin, deps, output,
     );
     await page.goto(origin + '/#/feedbacks');
     await page.locator('.product-page').waitFor();
+    await page.getByText('بانتظار النموذج', { exact: true }).first().waitFor();
     await shot(page, 'feedback-narrow-ar');
+    await page.getByRole('button', { name: 'الإشعارات', exact: true }).click();
+    await page.getByText('رأي جديد من عميل', { exact: true }).first().waitFor();
+    await page.getByRole('button', { name: 'عرض الكل', exact: true }).click();
+    await page.waitForURL('**/#/notifications');
+    await page.getByText('رأي جديد من عميل', { exact: true }).first().waitFor();
+    await shot(page, 'notifications-narrow-ar');
     await page.goto(origin + '/#/analytics-sentiment');
     await page.locator('.product-page').waitFor();
     await shot(page, 'analytics-narrow-ar');

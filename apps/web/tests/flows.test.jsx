@@ -2,7 +2,7 @@ import { settleRouteImports } from './route-imports.js';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import App from '../src/app/App.jsx';
 import * as auth from '../src/features/auth/api.js';
 
@@ -13,6 +13,11 @@ async function openRoute(route) {
 }
 
 describe('bilingual frontend flows', () => {
+  beforeAll(async () => {
+    // Keep cold preview compilation out of the first interaction's timeout.
+    await import('../src/features/approved-ui/App.jsx');
+  });
+
   it('updates the browser title when the route and interface language change', async () => {
     const user = userEvent.setup();
     await openRoute('login');

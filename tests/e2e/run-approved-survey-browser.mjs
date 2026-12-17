@@ -20,7 +20,7 @@ const output = process.env.NUVIA_QA_OUTPUT
 const mailDirectory = await mkdtemp(join(tmpdir(), 'nuvia-product-browser-mail-'));
 const results = {
   status: 'running',
-  browser: 'Edge / Playwright',
+  browser: 'Chromium / Playwright',
   fallback: 'Browser plugin not available',
   viewports: ['1440x960', '393x800', 'EN/AR'],
   checks: [],
@@ -106,6 +106,7 @@ try {
     headless: true,
     ...(executable ? { executablePath: executable } : {}),
   });
+  results.browser = 'Chromium ' + browser.version() + ' / Playwright';
   await runProductBrowserScenario({ browser, origin, deps, output, results });
   results.status = 'PASS';
 } catch (error) {
@@ -120,7 +121,7 @@ try {
   await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));
   await writeFile(
     join(output, 'report.md'),
-    `# Connected product real-browser QA\n\nStatus: **${results.status}**\n\nEnvironment: ${results.origin || 'startup failed'}; ${results.browser}; ${results.viewports.join(', ')}. ${results.fallback}.\n\nFlow: isolated synthetic account/workspace setup → UI login → approved survey details/question editor → privacy/languages and stable question reordering → real draft save/publication/branch QR → first public interaction and validated response with explicitly allowed optional contact → saved survey list → feedback/analytics renders. Desktop English and 393px Arabic screenshots. All requests use the isolated real API. No AI provider or external payment/email provider is configured.\n\n${results.checks.map((check) => '- PASS: ' + check).join('\n')}\n\n${results.failure ? 'Failure: ' + results.failure + '\n\n' : ''}Screenshots: ${results.screenshots.join(', ')}.\n\nLimits: local synthetic identities and isolated MongoDB replica set only; file mail is not SMTP acceptance. Single Edge engine; no production, Atlas, model quality, Safari/device or SMTP acceptance. Team invitation, password reset, external integrations and failure injection have separate scenarios.\n\nCommand: \`node tests/e2e/run-approved-survey-browser.mjs\`.\n\n${results.cleanup}.\n`,
+    `# Connected product real-browser QA\n\nStatus: **${results.status}**\n\nEnvironment: ${results.origin || 'startup failed'}; ${results.browser}; ${results.viewports.join(', ')}. ${results.fallback}.\n\nFlow: isolated synthetic account/workspace setup → UI login → approved survey details/question editor → privacy/languages and stable question reordering → real draft save/publication/branch QR → first public interaction and validated response with explicitly allowed optional contact → saved survey list → feedback/analytics renders. Desktop English and 393px Arabic screenshots. All requests use the isolated real API. No AI provider or external payment/email provider is configured.\n\n${results.checks.map((check) => '- PASS: ' + check).join('\n')}\n\n${results.failure ? 'Failure: ' + results.failure + '\n\n' : ''}Screenshots: ${results.screenshots.join(', ')}.\n\nLimits: local synthetic identities and isolated MongoDB replica set only; file mail is not SMTP acceptance. Single Chromium engine; no production, Atlas, model quality, Safari/device or SMTP acceptance. Team invitation, password reset, external integrations and failure injection have separate scenarios.\n\nCommand: \`node tests/e2e/run-approved-survey-browser.mjs\`.\n\n${results.cleanup}.\n`,
   );
   console.log(
     JSON.stringify({

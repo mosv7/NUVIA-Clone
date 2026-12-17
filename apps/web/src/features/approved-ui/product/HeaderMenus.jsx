@@ -1,3 +1,4 @@
+import notificationText from './notification-text.js';
 import ChoiceMenu from '../components/ChoiceMenu.jsx';
 import LanguageIcon from '../components/LanguageIcon.jsx';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -154,8 +155,8 @@ export default function HeaderMenus() {
                       }}
                     >
                       <span>
-                        <strong>{note.title}</strong>
-                        <small>{note.body}</small>
+                        <strong>{notificationText(note.title, language)}</strong>
+                        <small>{notificationText(note.body, language)}</small>
                       </span>
                       {!note.readAt && (
                         <span aria-label={language === 'ar' ? 'غير مقروء' : 'Unread'}>•</span>

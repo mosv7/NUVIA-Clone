@@ -311,6 +311,14 @@ async function runProductExtensions({
     const csvText = await readFile(await (await csvDownload).path(), 'utf8');
     assert.ok(csvText.includes('Mixed visit acceptance'));
     assert.ok(csvText.includes('Dine in'));
+    assert.ok(
+      csvText
+        .split('\r\n')[0]
+        .endsWith(
+          '"sentimentModelVersion","sentimentPipelineVersion","aspectsModelVersion","aspectsPipelineVersion"',
+        ),
+    );
+    assert.ok(csvText.trimEnd().endsWith('"","","",""'));
     await go('feedback-details?id=' + saved._id);
     await page.getByRole('heading', { name: 'Original Feedback' }).waitFor();
     for (const [, label] of definitions)
@@ -402,8 +410,8 @@ async function runProductExtensions({
       .getByRole('dialog')
       .getByRole('button', { name: 'Archive branch', exact: true })
       .click();
-    await page.getByRole('button', { name: /^Archived/ }).waitFor();
-    await go('branch-history?id=' + second.id);
+    await page.getByRole('button', { name: 'View past analytics', exact: true }).click();
+    await page.waitForURL('**/#/branch-history?id=' + second.id);
     await page.getByRole('button', { name: 'Restore branch', exact: true }).click();
     await page
       .getByRole('button', { name: 'Actions Renamed acceptance branch', exact: true })

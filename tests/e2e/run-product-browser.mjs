@@ -20,7 +20,7 @@ const output = process.env.NUVIA_QA_OUTPUT
 const mailDirectory = await mkdtemp(join(tmpdir(), 'nuvia-product-browser-mail-'));
 const results = {
   status: 'running',
-  browser: 'Edge / Playwright',
+  browser: 'Chromium / Playwright',
   fallback: 'Browser plugin not available',
   viewports: ['1440x960', '1280x800', '768x800', '360x800', 'EN/AR'],
   checks: [],
@@ -113,6 +113,7 @@ try {
     headless: true,
     ...(executable ? { executablePath: executable } : {}),
   });
+  results.browser = 'Chromium ' + browser.version() + ' / Playwright';
   await runProductBrowserScenario({
     browser,
     origin,
@@ -134,7 +135,7 @@ try {
   await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));
   await writeFile(
     join(output, 'report.md'),
-    `# Connected product real-browser QA\n\nStatus: **${results.status}**\n\nEnvironment: ${results.origin || 'startup failed'}; ${results.browser}; ${results.viewports.join(', ')}. ${results.fallback}.\n\nFlow: UI registration and file-mail verification → workspace/branches → six-type survey → publication and QR → anonymous submission/retry → saved feedback/CSV/history → branding/templates → responsive EN/AR screens. One deliberate 503 response checks public form recovery. All other interactions use the real isolated API. After functional authentication/data assertions, each independent locale/viewport visual batch advances only the isolated API clock by one real 15-minute rate-limit window; production limits and unexpected-429 assertions remain enforced. Clock advances are recorded in results.json. No AI provider is configured; no paid model calls.\n\n${results.checks.map((check) => '- PASS: ' + check).join('\n')}\n\n${results.failure ? 'Failure: ' + results.failure + '\n\n' : ''}Screenshots: ${results.screenshots.join(', ')}.\n\nLimits: local synthetic identities and isolated MongoDB replica set only; file mail is not SMTP acceptance. Single Edge engine; no production, Atlas, model quality, Safari/device or SMTP acceptance. Team invitation and password reset have separate browser scenarios.\n\nCommand: \`node tests/e2e/run-product-browser.mjs\`.\n\n${results.cleanup}.\n`,
+    `# Connected product real-browser QA\n\nStatus: **${results.status}**\n\nEnvironment: ${results.origin || 'startup failed'}; ${results.browser}; ${results.viewports.join(', ')}. ${results.fallback}.\n\nFlow: UI registration and file-mail verification → workspace/branches → six-type survey → publication and QR → anonymous submission/retry → saved feedback/CSV/history → branding/templates → responsive EN/AR screens. One deliberate 503 response checks public form recovery. All other interactions use the real isolated API. After functional authentication/data assertions, each independent locale/viewport visual batch advances only the isolated API clock by one real 15-minute rate-limit window; production limits and unexpected-429 assertions remain enforced. Clock advances are recorded in results.json. No AI provider is configured; no paid model calls.\n\n${results.checks.map((check) => '- PASS: ' + check).join('\n')}\n\n${results.failure ? 'Failure: ' + results.failure + '\n\n' : ''}Screenshots: ${results.screenshots.join(', ')}.\n\nLimits: local synthetic identities and isolated MongoDB replica set only; file mail is not SMTP acceptance. Single Chromium engine; no production, Atlas, model quality, Safari/device or SMTP acceptance. Team invitation and password reset have separate browser scenarios.\n\nCommand: \`node tests/e2e/run-product-browser.mjs\`.\n\n${results.cleanup}.\n`,
   );
   console.log(
     JSON.stringify({

@@ -1,4 +1,6 @@
-# NUVIA Clone
+# NUVIA
+
+This repository is the active NUVIA product codebase. The original NUVIA repository remains a reference for earlier implementations.
 
 Bilingual customer-feedback intelligence for Arabic and English. The product goal is to collect survey responses, analyze sentiment/aspects and support evidence-backed business decisions.
 
@@ -408,6 +410,7 @@ pnpm test                 # Web and API package suites
 pnpm build
 pnpm test:backend:unit
 pnpm test:e2e:accounts
+pnpm test:e2e:settings
 pnpm test:e2e:product:browser # Connected survey/response/export UI with isolated data
 pnpm test:ai              # Optional Python/uv environment required
 ```

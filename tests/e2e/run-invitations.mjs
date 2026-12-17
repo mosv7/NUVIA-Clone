@@ -17,7 +17,7 @@ const output = resolve(root, 'test-results/invitations');
 const mailDirectory = await mkdtemp(join(tmpdir(), 'nuvia-invitation-mail-'));
 const results = {
   status: 'running',
-  browser: 'Edge / Playwright',
+  browser: 'Chromium / Playwright',
   fallback: 'Browser plugin not available',
   viewports: ['1440x900 EN', '393x800 AR'],
   checks: [],
@@ -78,8 +78,8 @@ try {
     configLoader: 'runner',
     server: {
       host: '127.0.0.1',
-      port: 0,
-      strictPort: true,
+      port: 5189,
+      strictPort: false,
       proxy: { '/api': `http://127.0.0.1:${apiServer.address().port}` },
     },
   });
@@ -97,6 +97,7 @@ try {
     headless: true,
     ...(executable ? { executablePath: executable } : {}),
   });
+  results.browser = 'Chromium ' + browser.version() + ' / Playwright';
   await runInvitationScenario({ browser, origin, deps, output, results });
   results.status = 'PASS';
 } catch (error) {
@@ -111,7 +112,7 @@ try {
   await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));
   await writeFile(
     join(output, 'report.md'),
-    `# Invitation continuation real-browser QA\n\nStatus: **${results.status}**\n\nEnvironment: ${results.origin || 'startup failed'}; ${results.browser}; ${results.viewports.join(', ')}. ${results.fallback}.\n\nFlow: owner UI invitation → fresh context → signup → local file-mail verification in a new tab → login with cookie rotation → join before onboarding → persisted shared workspace viewer. No mocked routes or API responses.\n\n${results.checks.map((check) => '- PASS: ' + check).join('\n')}\n\n${results.failure ? 'Failure: ' + results.failure + '\n\n' : ''}Screenshots: ${results.screenshots.join(', ')}.\n\nLimits: local synthetic identities and isolated MongoDB replica set only; file mail is not SMTP acceptance. Single Edge engine, targeted invitation flow; no production, Atlas, model quality, or full regression claims. Revocation is covered separately by backend tests, not this browser scenario.\n\nCommand: \`node tests/e2e/run-invitations.mjs\`.\n\n${results.cleanup}.\n`,
+    `# Invitation continuation real-browser QA\n\nStatus: **${results.status}**\n\nEnvironment: ${results.origin || 'startup failed'}; ${results.browser}; ${results.viewports.join(', ')}. ${results.fallback}.\n\nFlow: owner UI invitation → fresh context → signup → local file-mail verification in a new tab → login with cookie rotation → join before onboarding → persisted shared workspace viewer. No mocked routes or API responses.\n\n${results.checks.map((check) => '- PASS: ' + check).join('\n')}\n\n${results.failure ? 'Failure: ' + results.failure + '\n\n' : ''}Screenshots: ${results.screenshots.join(', ')}.\n\nLimits: local synthetic identities and isolated MongoDB replica set only; file mail is not SMTP acceptance. Single Chromium engine, targeted invitation flow; no production, Atlas, model quality, or full regression claims. Revocation is covered separately by backend tests, not this browser scenario.\n\nCommand: \`node tests/e2e/run-invitations.mjs\`.\n\n${results.cleanup}.\n`,
   );
   console.log(
     JSON.stringify({

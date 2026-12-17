@@ -200,7 +200,7 @@ export function productRoutes(deps) {
       .set('Content-Disposition', 'attachment; filename="nuvia-feedback.csv"');
     const responses = deps.models.Response.find(query)
       .select(
-        'surveyTitle revision branchName createdAt language text analysis.sentiment.label analysisStatus segments answers',
+        'surveyTitle revision branchName createdAt language text analysis.sentiment.label analysis.sentiment.modelVersion analysis.sentiment.pipelineVersion analysis.aspects.modelVersion analysis.aspects.pipelineVersion analysisStatus segments answers',
       )
       .sort({ createdAt: -1 })
       .lean()
@@ -219,6 +219,10 @@ export function productRoutes(deps) {
           'analysisStatus',
           'segments',
           'answers',
+          'sentimentModelVersion',
+          'sentimentPipelineVersion',
+          'aspectsModelVersion',
+          'aspectsPipelineVersion',
         ]);
       try {
         for await (const response of responses) {
@@ -234,6 +238,10 @@ export function productRoutes(deps) {
             response.analysisStatus,
             JSON.stringify(response.segments),
             JSON.stringify(response.answers),
+            response.analysis?.sentiment?.modelVersion,
+            response.analysis?.sentiment?.pipelineVersion,
+            response.analysis?.aspects?.modelVersion,
+            response.analysis?.aspects?.pipelineVersion,
           ]);
         }
       } finally {

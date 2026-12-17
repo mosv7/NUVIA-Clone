@@ -1,3 +1,4 @@
+import notificationText from '../../product/notification-text.js';
 import { defaultScopeDates } from '../../product/connected-data.js';
 import { queryString } from '../../../product/product-state.js';
 import useAccountSettings from './useAccountSettings.js';
@@ -2754,8 +2755,8 @@ export default function WorkspacePages({ language, setLanguage, initialEmpty = f
                   <I name={n.icon} />
                 </span>
                 <div>
-                  <strong>{n.title}</strong>
-                  <p>{n.body}</p>
+                  <strong>{notificationText(n.title, language)}</strong>
+                  <p>{notificationText(n.body, language)}</p>
                   <small>{n.time}</small>
                 </div>
                 {!read.includes(n.id) && <i />}

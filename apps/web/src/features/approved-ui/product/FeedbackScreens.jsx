@@ -2,7 +2,12 @@ import { useAuth } from '../../../app/providers/AuthProvider.jsx';
 import { useResource, useMutation } from '../../product/useResource.js';
 import { productApi } from '../../product/api.js';
 import { queryString, canManage } from '../../product/product-state.js';
-import { feedbackRow, feedbackFilters, feedbackExportUrl } from './connected-data.js';
+import {
+  feedbackAnalysisLabel,
+  feedbackRow,
+  feedbackFilters,
+  feedbackExportUrl,
+} from './connected-data.js';
 import HeadingBack from './HeadingBack.jsx';
 import { useRouteState } from './navigation.js';
 import UiArrow from '../components/UiArrow.jsx';
@@ -463,6 +468,8 @@ export function FeedbackList({ empty = false, loading = false, noResults = false
               ['all', 'All languages'],
               ['English', 'English'],
               ['Arabic', 'Arabic'],
+              ['Mixed', 'Mixed'],
+              ['Unknown', 'Unknown'],
             ]}
           />
           <Filter
@@ -1026,7 +1033,9 @@ export function FeedbackDetail() {
                 ['Collection source', tr(original ? 'In-store QR code' : 'Not specified')],
                 [
                   'Analysis status',
-                  tr(connected ? row.analysisStatus : original ? 'Complete' : 'Pending'),
+                  connected
+                    ? feedbackAnalysisLabel(row.analysisStatus, language)
+                    : tr(original ? 'Complete' : 'Pending'),
                 ],
               ].map(([label, value]) => (
                 <div key={label}>

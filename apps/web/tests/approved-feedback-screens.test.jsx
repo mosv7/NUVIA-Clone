@@ -84,7 +84,7 @@ describe('approved connected feedback and AI screens', () => {
     render(<FeedbackList />);
     expect(screen.getByText('Actual saved review')).toBeInTheDocument();
     expect(screen.queryByText(/25 minutes/)).not.toBeInTheDocument();
-    expect(screen.getByText('waiting_for_model')).toBeInTheDocument();
+    expect(screen.getByText('Waiting for model')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View Details' }));
     expect(location.hash).toBe('#/feedback-details?id=saved-response-uuid');
     expect(

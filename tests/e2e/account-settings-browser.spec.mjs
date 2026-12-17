@@ -56,6 +56,34 @@ export async function runAccountSettingsScenario({ browser, origin, deps, output
     );
     await send('/workspace/setup', { branchType: 'single', branchName: 'Main branch' }, 'PUT');
 
+    const activeBusiness = async () =>
+      (await (await context.request.get(origin + '/api/v1/auth/session')).json()).workspace;
+    const original = await activeBusiness();
+    const switcher = page.getByRole('button', { name: 'Business switcher', exact: true });
+    await page.goto(origin + '/#/dashboard');
+    await switcher.click();
+    await page.getByRole('button', { name: 'Add business', exact: true }).click();
+    await page.getByLabel('Business name *', { exact: true }).fill('Second shop');
+    await page.getByLabel('Business type / Industry *', { exact: true }).fill('Retail');
+    await page.getByRole('button', { name: 'Create business', exact: true }).click();
+    await page.waitForURL('**/#/business');
+    await page.reload();
+    await page.getByText('Second shop', { exact: true }).first().waitFor();
+    const second = await activeBusiness();
+    assert.equal(second.businessName, 'Second shop');
+    assert.equal(second.branches.length, 1);
+    assert.notEqual(second.primaryBranchId, original.primaryBranchId);
+    await page.goto(origin + '/#/dashboard');
+    await switcher.click();
+    await page.getByRole('button', { name: /Settings browser business/ }).click();
+    await page.getByText('Settings browser business', { exact: true }).first().waitFor();
+    await page.reload();
+    await page.getByText('Settings browser business', { exact: true }).first().waitFor();
+    const first = await activeBusiness();
+    assert.notEqual(first.id, second.id);
+    assert.deepEqual(first, original);
+    console.log('Business creation, session selection, reload and switch back PASS');
+
     await page.goto(origin + '/#/settings-profile');
     await page.getByLabel(/Full name/).waitFor();
     await page.waitForFunction(
