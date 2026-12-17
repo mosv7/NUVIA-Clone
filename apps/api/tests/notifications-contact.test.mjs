@@ -11,6 +11,28 @@ import {
 } from '../src/modules/notifications/service.mjs';
 import { deliverPendingMail } from '../src/modules/mail/worker.mjs';
 
+test('single-branch report notices select only members assigned to that branch', async () => {
+  const queries = [];
+  const models = {
+    Workspace: { findById: () => ({ lean: async () => ({ ownerUserId: 'owner' }) }) },
+    Membership: {
+      find: (query) => {
+        queries.push(query);
+        return { lean: async () => [] };
+      },
+    },
+    User: { find: () => ({ lean: async () => [] }) },
+  };
+  for (const type of ['reports', 'weekly']) {
+    await emitWorkspaceNotification('workspace', { type, branchId: 'assigned' }, { models });
+    assert.deepEqual(queries.pop(), {
+      workspaceId: 'workspace',
+      revokedAt: null,
+      branchIds: 'assigned',
+    });
+  }
+});
+
 test('legacy notification jobs keep account security notices without disclosing old digest contents', async () => {
   const user = { locale: 'en' },
     deps = { config: { appOrigin: 'https://example.test' } };
@@ -20,6 +42,26 @@ test('legacy notification jobs keep account security notices without disclosing 
   assert.match(security.text, /settings-security/);
   assert.ok(!security.text.includes(old.text));
 });
+test('report notifications without a branch scope only target the owner', async () => {
+  const recipients = [];
+  const models = {
+    Workspace: { findById: () => ({ lean: async () => ({ ownerUserId: 'owner' }) }) },
+    Membership: { find: () => ({ lean: async () => [{ userId: 'manager' }] }) },
+    User: {
+      find: (query) => {
+        recipients.push(query._id.$in);
+        return { lean: async () => [] };
+      },
+    },
+  };
+  for (const type of ['reports', 'weekly']) {
+    for (const branchIds of [undefined, null, []]) {
+      await emitWorkspaceNotification('workspace', { type, branchIds }, { models });
+      assert.deepEqual(recipients.pop(), ['owner']);
+    }
+  }
+});
+
 async function account(deps, email) {
   const http = createHttp(deps),
     password = 'Synthetic123!';

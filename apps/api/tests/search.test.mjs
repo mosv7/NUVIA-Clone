@@ -236,7 +236,13 @@ test('empty report scopes and list limits honor the current branch assignment', 
       { $set: { filters: { branchId: hidden }, branchIds: [] } },
     );
     await owner.get('/reports/' + legacy.id);
-    for (const id of [other.id, legacy.id]) {
+    const mixed = await seedReport(owner, deps, hidden, 'Mixed empty report');
+    await deps.models.Report.updateOne(
+      { _id: mixed.id },
+      { $set: { branchIds: [assigned, hidden] } },
+    );
+    await owner.get('/reports/' + mixed.id);
+    for (const id of [other.id, legacy.id, mixed.id]) {
       await manager.get('/reports/' + id, 404);
       await manager.get('/reports/' + id + '/export', 404);
     }
@@ -256,6 +262,12 @@ test('empty report scopes and list limits honor the current branch assignment', 
       (await manager.get('/search?q=empty')).body.results.map((item) => item.id),
       [own.id],
     );
+    await deps.models.Membership.updateOne(
+      { workspaceId: owner.workspace.id, userId: manager.id },
+      { $set: { branchIds: [assigned, hidden] } },
+    );
+    await manager.get('/reports/' + mixed.id);
+    await manager.get('/reports/' + legacy.id, 404);
   } finally {
     await deps.cleanup();
   }
